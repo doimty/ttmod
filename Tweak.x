@@ -313,13 +313,6 @@ static unsigned int h_noble_level(id self, SEL _cmd)
     return v < (unsigned)kNobleLevel ? (unsigned)kNobleLevel : v;
 }
 
-static BOOL (*orig_noble_visible)(id, SEL);
-static BOOL h_noble_visible(id self, SEL _cmd)
-{
-    if (orig_noble_visible) (void)orig_noble_visible(self, _cmd);
-    return YES;
-}
-
 // TTNobilityInfo 挂在各个用户模型上: nil 时补一个
 static id (*orig_noble_ugc)(id, SEL);
 static id h_noble_ugc(id self, SEL _cmd)
