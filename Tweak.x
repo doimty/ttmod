@@ -229,11 +229,12 @@ static int g_icon_injected = 0;
 
 static void sweepIcon(UIView *v, int depth)
 {
-    if (!v || depth > 10) return;
+    if (!v || depth > 14) return;
     const char *cn = object_getClassName(v);
     if (cn && strcmp(cn, "YYAnimatedImageView") == 0) {
-        CGRect f = v.frame;
-        if (fabs(f.size.width - 28) <= 3 && fabs(f.size.height - 28) <= 3) {
+        // 必须用 bounds: 存在 transform 时 frame 与 bounds 不等
+        CGRect b = v.bounds;
+        if (fabs(b.size.width - 28) <= 2 && fabs(b.size.height - 28) <= 2 && v.window) {
             UIImage *want = SPIcon();
             id cur = [v valueForKey:@"image"];
             if (want && cur != want) {
