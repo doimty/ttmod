@@ -274,6 +274,49 @@ static void h_didMove(id self, SEL _cmd)
 }
 
 
+static int g_dump_left = 0;
+
+static void dumpLabels(UIView *v, int d, NSMutableString *acc)
+{
+    if (!v || d > 4) return;
+    const char *cn = object_getClassName(v);
+    if (cn && strstr(cn, "Label")) {
+        NSString *t = [(UILabel *)v text];
+        if (t.length) [acc appendFormat:@"[%@]", t];
+    }
+    for (UIView *sv in v.subviews) dumpLabels(sv, d + 1, acc);
+}
+
+static void dumpTables(void)
+{
+    @try {
+        UIApplication *app = [UIApplication sharedApplication];
+        if (app.applicationState != UIApplicationStateActive) return;
+        if (g_dump_left <= 0) return;
+        g_dump_left--;
+        NSMutableArray *stack = [NSMutableArray arrayWithObject:app.keyWindow ?: (id)[NSNull null]];
+        while (stack.count) {
+            id cur = stack.lastObject; [stack removeLastObject];
+            if (!cur || cur == [NSNull null]) continue;
+            UIView *v = (UIView *)cur;
+            const char *cn = object_getClassName(v);
+            if (cn && strstr(cn, "TableView")) {
+                NSArray *cells = [(UITableView *)v visibleCells];
+                TTLog(@"[dump] table %s cells=%lu", cn, (unsigned long)cells.count);
+                for (UITableViewCell *c in cells) {
+                    NSMutableString *acc = [NSMutableString string];
+                    dumpLabels(c, 0, acc);
+                    CGRect f = c.frame;
+                    TTLog(@"[dump]   %s h=%.0f y=%.0f %@", object_getClassName(c), f.size.height, f.origin.y, acc);
+                }
+            }
+            for (UIView *sv in v.subviews) [stack addObject:sv];
+        }
+    } @catch (NSException *e) {
+        TTLog(@"[dump] exception %s", e.reason.UTF8String);
+    }
+}
+
 static void sweepTick(void)
 {
     @try {
@@ -645,6 +688,11 @@ __attribute__((constructor)) static void ttmod_init(void)
                    dispatch_get_main_queue(), ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ logWindows(); });
+        g_dump_left = 20;
+        for (int i = 0; i < 20; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((8.0 + i * 2.0) * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ dumpTables(); });
+        }
         for (int i = 0; i < 240; i++) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((1.0 + i * 0.25) * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ sweepTick(); });
