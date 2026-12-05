@@ -60,6 +60,7 @@ static id SPLevel(void)
     ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsSvip:"), YES);
     ((void (*)(id, SEL, int))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 1);
     ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsYearMember:"), NO);
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setSpValue:"), 100);
     cached = o;
     return o;
 }
@@ -77,6 +78,9 @@ static id SPInformation(void)
     ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 1);
     id arr = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSArray"), sel_registerName("array"));
     ((void (*)(id, SEL, id))objc_msgSend)(o, sel_registerName("setPrivileges:"), arr);
+    long long now = (long long)[[NSDate date] timeIntervalSince1970];
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setBeginTimestamp:"), now - 86400);
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setEndTimestamp:"), now + 365 * 86400);
     cached = o;
     return o;
 }
@@ -162,6 +166,22 @@ static unsigned long long h_get_level(id self, SEL _cmd)
     return v ? v : (unsigned long long)kFakeSpLevel;
 }
 
+static id (*orig_get_sp_level)(id, SEL);
+static id h_get_sp_level(id self, SEL _cmd)
+{
+    id v = orig_get_sp_level ? orig_get_sp_level(self, _cmd) : nil;
+    if (!v) TTLog(@"[vip] TTSuperPlayer.getSuperPlayerLevel nil -> fake");
+    return v ? v : SPLevel();
+}
+
+static unsigned long long (*orig_vip_status)(id, SEL);
+static unsigned long long h_vip_status(id self, SEL _cmd)
+{
+    unsigned long long v = orig_vip_status ? orig_vip_status(self, _cmd) : 0;
+    if (!v) TTLog(@"[vip] TTSuperPlayer.getVipStatus 0 -> 1");
+    return v ? v : 1;
+}
+
 static id (*orig_get_info)(id, SEL);
 static id h_get_info(id self, SEL _cmd)
 {
@@ -234,6 +254,10 @@ static HookSpec g_specs[] = {
     {"TTSuperPlayer", "isYearMembership", (IMP)h_yes, NULL, 0},
     {"TTSuperPlayer", "getLevel", (IMP)h_get_level, (IMP *)&orig_get_level, 0},
     {"TTSuperPlayer", "getInformation", (IMP)h_get_info, (IMP *)&orig_get_info, 0},
+    {"TTSuperPlayer", "getSuperPlayerLevel", (IMP)h_get_sp_level, (IMP *)&orig_get_sp_level, 0},
+    {"TTSuperPlayer", "getVipStatus", (IMP)h_vip_status, (IMP *)&orig_vip_status, 0},
+    {"TTSuperPlayer", "isSvip", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayerLevel", "isSuperPlayer", (IMP)h_yes, NULL, 0},
     {"TTSuperPlayerLevel", "isSvip", (IMP)h_yes, NULL, 0},
     {"TTSuperPlayerInformation", "isSvip", (IMP)h_yes, NULL, 0},
 };
