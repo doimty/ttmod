@@ -388,6 +388,36 @@ static void enableNoblePrivileges(void)
     TTLog(@"[noble] privilege booleans forced true");
 }
 
+#pragma mark - setImage interception
+
+static void (*orig_setImage)(id, SEL, id);
+static __thread int s_setimg_depth = 0;
+
+static void h_setImage(id self, SEL _cmd, id img)
+{
+    if (s_setimg_depth > 1) { orig_setImage(self, _cmd, img); return; }
+    s_setimg_depth++;
+    @try {
+        const char *cn = object_getClassName(self);
+        if (cn && strcmp(cn, "YYAnimatedImageView") == 0) {
+            CGRect b = ((UIView *)self).bounds;
+            if (fabs(b.size.width - 28) <= 2 && fabs(b.size.height - 28) <= 2) {
+                UIImage *want = SPIcon();
+                if (want && img != want) {
+                    img = want;
+                    g_icon_injected++;
+                    if (g_icon_injected % 20 == 1)
+                        TTLog(@"[vip] setImage intercepted -> colored (%d)", g_icon_injected);
+                }
+            }
+        }
+    } @catch (NSException *e) {
+        TTLog(@"[vip] setImage hook exception: %s", e.reason.UTF8String);
+    }
+    orig_setImage(self, _cmd, img);
+    s_setimg_depth--;
+}
+
 #pragma mark - installer
 
 typedef struct {
@@ -421,6 +451,7 @@ static HookSpec g_specs[] = {
     {"UIViewController", "presentViewController:animated:completion:", (IMP)h_present, (IMP *)&orig_present, 0},
     {"UIView", "addSubview:", (IMP)h_addSubview, (IMP *)&orig_addSubview, 0},
     {"UIView", "didMoveToWindow", (IMP)h_didMove, (IMP *)&orig_didMove, 0},
+    {"YYAnimatedImageView", "setImage:", (IMP)h_setImage, (IMP *)&orig_setImage, 0},
     // vip
     {"TTUGCUserInfo", "vipLevel", (IMP)h_ugc_vip, (IMP *)&orig_ugc_vip, 0},
     {"TTMyGrowInfo", "vipLevel", (IMP)h_grow_vip, (IMP *)&orig_grow_vip, 0},
