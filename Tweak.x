@@ -15,6 +15,7 @@
 #import <objc/message.h>
 #import <dispatch/dispatch.h>
 #include <string.h>
+#include <math.h>
 
 static NSString *g_logPath;
 
@@ -212,6 +213,47 @@ static void h_makeKey(id self, SEL _cmd)
     orig_makeKey(self, _cmd);
 }
 
+#pragma mark - profile icon fixup
+
+static UIImage *SPIcon(void)
+{
+    static UIImage *img = nil;
+    if (img) return img;
+    img = [UIImage imageNamed:@"ic_profile_superplayer_lv1"];
+    if (!img) img = [UIImage imageNamed:@"ic_profile_superplayer_lv"];
+    if (!img) img = [UIImage imageNamed:@"uni_superplayer_yearmember_lv1"];
+    return img;
+}
+
+static int g_icon_injected = 0;
+
+static void sweepIcon(UIView *v, int depth)
+{
+    if (!v || depth > 10) return;
+    const char *cn = object_getClassName(v);
+    if (cn && strcmp(cn, "YYAnimatedImageView") == 0) {
+        CGRect f = v.frame;
+        if (fabs(f.size.width - 28) <= 3 && fabs(f.size.height - 28) <= 3) {
+            id cur = [v valueForKey:@"image"];
+            if (!cur) {
+                UIImage *im = SPIcon();
+                if (im) {
+                    [(UIImageView *)v setImage:im];
+                    g_icon_injected++;
+                    TTLog(@"[vip] icon injected (%d)", g_icon_injected);
+                }
+            }
+        }
+    }
+    for (UIView *sv in v.subviews) sweepIcon(sv, depth + 1);
+}
+
+static void sweepTick(void)
+{
+    UIWindow *w = [UIApplication sharedApplication].keyWindow;
+    if (w) sweepIcon(w, 0);
+}
+
 #pragma mark - installer
 
 typedef struct {
@@ -301,6 +343,13 @@ static void tick(void)
 __attribute__((constructor)) static void ttmod_init(void)
 {
     TTLog(@"=== loaded ===");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        for (int i = 0; i < 40; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ sweepTick(); });
+        }
+    });
     install_pass();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{ tick(); });
