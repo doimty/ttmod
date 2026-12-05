@@ -466,7 +466,7 @@ static void h_entry_setplayer2(id self, SEL _cmd, id player)
     id fake = FakePlayer();
     orig_entry_setplayer2(self, _cmd, fake ?: player);
     s_setplayer_depth--;
-    TTLog(@"[vip] entry cell got fake player");
+    rememberEntryCell(self);
 }
 
 static id (*orig_player_uid)(id, SEL, unsigned int);
@@ -517,6 +517,39 @@ static id h_mePlayer(id self, SEL _cmd)
         TTLog(@"[vip] mePlayer spoof exception: %s", e.reason.UTF8String);
     }
     return p;
+}
+
+#pragma mark - collapse entry row
+
+static __weak UITableView *g_entryTable = nil;
+static NSInteger g_entrySection = -1, g_entryRow = -1;
+
+static void rememberEntryCell(id cell)
+{
+    @try {
+        UIView *v = (UIView *)cell;
+        while (v && ![v isKindOfClass:[UITableView class]]) v = v.superview;
+        if (!v) return;
+        UITableView *tv = (UITableView *)v;
+        NSIndexPath *ip = [tv indexPathForCell:(UITableViewCell *)cell];
+        if (!ip) return;
+        g_entryTable = tv; g_entrySection = ip.section; g_entryRow = ip.row;
+        static int logged = 0;
+        if (logged < 3) { logged++; TTLog(@"[vip] entry row at %ld-%ld, collapse scheduled", (long)ip.section, (long)ip.row); }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            @try { [tv reloadData]; } @catch (NSException *e) { }
+        });
+    } @catch (NSException *e) {
+        TTLog(@"[vip] rememberEntry exception: %s", e.reason.UTF8String);
+    }
+}
+
+static double (*orig_height)(id, SEL, UITableView *, NSIndexPath *);
+static double h_height(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip)
+{
+    if (tv && tv == g_entryTable && ip && ip.section == g_entrySection && ip.row == g_entryRow) return 0.0;
+    return orig_height ? orig_height(self, _cmd, tv, ip) : 44.0;
 }
 
 #pragma mark - setImage interception
@@ -608,6 +641,8 @@ static HookSpec g_specs[] = {
     {"TTSuperPlayerManager", "playerForUid:", (IMP)h_player_uid, (IMP *)&orig_player_uid, 0},
     {"TTSuperPlayerManager", "playerForAccount:", (IMP)h_player_acct, (IMP *)&orig_player_acct, 0},
     {"_TtC13UserComponent20SuperPlayerEntryCell", "setSuperPlayerWithPlayer:", (IMP)h_entry_setplayer2, (IMP *)&orig_entry_setplayer2, 0},
+    {"_TtC13UserComponent13HoverPageView", "tableView:heightForRowAtIndexPath:", (IMP)h_height, (IMP *)&orig_height, 0},
+    {"PersonalCenterViewController", "tableView:heightForRowAtIndexPath:", (IMP)h_height, (IMP *)&orig_height, 0},
     {"TTSuperPlayer", "status", (IMP)h_status, (IMP *)&orig_status, 0},
     {"YYAnimatedImageView", "layoutSubviews", (IMP)h_sp_layout, (IMP *)&orig_sp_layout, 0},
     // vip
