@@ -407,7 +407,9 @@ static void enableNoblePrivileges(void)
     Class C = objc_getClass("TTNobilityPrivilege");
     if (!C) return;
     const char *selNames[] = {
-        "isTrumpet", "isChatingMessageColor", "isExclusiveNameplate",
+        // 不强开 isTrumpet: 小喇叭次数在服务端，客户端以为有特权就会进房拉取，
+        // 服务端拒绝 -> 每次进房提示「拉取小喇叭失败」
+        "isChatingMessageColor", "isExclusiveNameplate",
         "isExclusiveMagicexpression", "isMicAperture", "isHightMicAperture",
         "isMicNicknameColor", "isEnterPgcInvisible", "isVisible",
         "isFriendRedName", "isExclusivePresent", "isOnlineInVisible",
@@ -623,7 +625,7 @@ static void tick(void)
 __attribute__((constructor)) static void ttmod_init(void)
 {
     @autoreleasepool {
-        TTLog(@"=== loaded v1.26 ===");
+        TTLog(@"=== loaded v1.26.1 ===");
         g_prevExcHandler = NSGetUncaughtExceptionHandler();
         NSSetUncaughtExceptionHandler(&ttmod_exc_handler);
         install_pass();
