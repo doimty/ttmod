@@ -1,6 +1,6 @@
 Package: com.doimty.ttmod
 Name: TTMod
-Version: 1.5.0
+Version: 1.6.0
 Architecture: iphoneos-arm64
 Description: TT语音 去广告 + 会员伪装（开屏/插屏/聚合层拦截，会员标识本地改写）
 Maintainer: doimty
