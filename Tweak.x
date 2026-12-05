@@ -302,6 +302,93 @@ static void logWindows(void)
     }
 }
 
+#pragma mark - nobility (贵族)
+
+static const int kNobleLevel = 9;
+
+static id NobleInfo(void)
+{
+    static id cached = nil;
+    if (cached) return cached;
+    Class C = objc_getClass("TTNobilityInfo");
+    if (!C) return nil;
+    id o = ((id (*)(id, SEL))objc_msgSend)((id)C, sel_registerName("alloc"));
+    o = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("init"));
+    ((void (*)(id, SEL, int))objc_msgSend)(o, sel_registerName("setLevel:"), kNobleLevel);
+    ((void (*)(id, SEL, float))objc_msgSend)(o, sel_registerName("setFLevel:"), (float)kNobleLevel);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setVisible:"), YES);
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setValue:"), 999999ULL);
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setKeepValue:"), 999999ULL);
+    cached = o;
+    TTLog(@"[noble] fake TTNobilityInfo level=%d", kNobleLevel);
+    return o;
+}
+
+static float (*orig_noble_flevel)(id, SEL);
+static float h_noble_flevel(id self, SEL _cmd)
+{
+    float v = orig_noble_flevel ? orig_noble_flevel(self, _cmd) : 0;
+    if (v < (float)kNobleLevel) TTLog(@"[noble] fLevel %.0f -> %d", v, kNobleLevel);
+    return v < (float)kNobleLevel ? (float)kNobleLevel : v;
+}
+
+static unsigned int (*orig_noble_level)(id, SEL);
+static unsigned int h_noble_level(id self, SEL _cmd)
+{
+    unsigned int v = orig_noble_level ? orig_noble_level(self, _cmd) : 0;
+    if (v < (unsigned)kNobleLevel) TTLog(@"[noble] level %u -> %d", v, kNobleLevel);
+    return v < (unsigned)kNobleLevel ? (unsigned)kNobleLevel : v;
+}
+
+// TTNobilityInfo 挂在各个用户模型上: nil 时补一个
+static id (*orig_noble_ugc)(id, SEL);
+static id h_noble_ugc(id self, SEL _cmd)
+{
+    id v = orig_noble_ugc ? orig_noble_ugc(self, _cmd) : nil;
+    if (!v) TTLog(@"[noble] TTUGCUserInfo.nobilityInfo nil -> fake");
+    return v ? v : NobleInfo();
+}
+
+static id (*orig_noble_member)(id, SEL);
+static id h_noble_member(id self, SEL _cmd)
+{
+    id v = orig_noble_member ? orig_noble_member(self, _cmd) : nil;
+    if (!v) TTLog(@"[noble] TTChannelMemberInfo.nobilityInfo nil -> fake");
+    return v ? v : NobleInfo();
+}
+
+static id (*orig_noble_contact)(id, SEL);
+static id h_noble_contact(id self, SEL _cmd)
+{
+    id v = orig_noble_contact ? orig_noble_contact(self, _cmd) : nil;
+    if (!v) TTLog(@"[noble] TTContact.nobilityInfo nil -> fake");
+    return v ? v : NobleInfo();
+}
+
+// TTNobilityPrivilege: 全部特权布尔打开
+static BOOL h_noble_priv_true(id self, SEL _cmd)
+{
+    return YES;
+}
+
+static void enableNoblePrivileges(void)
+{
+    Class C = objc_getClass("TTNobilityPrivilege");
+    if (!C) return;
+    const char *selNames[] = {
+        "isTrumpet", "isChatingMessageColor", "isExclusiveNameplate",
+        "isExclusiveMagicexpression", "isMicAperture", "isHightMicAperture",
+        "isMicNicknameColor", "isEnterPgcInvisible", "isVisible",
+        "isFriendRedName", "isExclusivePresent", "isOnlineInVisible",
+        "isNobilityFriendRedV2", "isGodKingMicNicknameColor"
+    };
+    for (unsigned i = 0; i < sizeof(selNames) / sizeof(selNames[0]); i++) {
+        Method m = class_getInstanceMethod(C, sel_registerName(selNames[i]));
+        if (m) method_setImplementation(m, (IMP)h_noble_priv_true);
+    }
+    TTLog(@"[noble] privilege booleans forced true");
+}
+
 #pragma mark - installer
 
 typedef struct {
