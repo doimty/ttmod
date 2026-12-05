@@ -229,7 +229,7 @@ static int g_icon_injected = 0;
 
 static void sweepIcon(UIView *v, int depth)
 {
-    if (!v || depth > 14) return;
+    if (!v || depth > 48) return;
     const char *cn = object_getClassName(v);
     if (cn && strcmp(cn, "YYAnimatedImageView") == 0) {
         // 必须用 bounds: 存在 transform 时 frame 与 bounds 不等
@@ -269,10 +269,28 @@ static void h_didMove(id self, SEL _cmd)
     onIconAppear(self);
 }
 
+static int g_adwin_hidden = 0;
+
 static void sweepTick(void)
 {
-    UIWindow *w = [UIApplication sharedApplication].keyWindow;
-    if (w) sweepIcon(w, 0);
+    NSArray *ws = [UIApplication sharedApplication].windows;
+    for (UIWindow *w in ws) {
+        const char *cn = object_getClassName(w);
+        // TTADSDK.TTAdWindow (level 1000) 是开屏广告容器
+        if (cn && (strstr(cn, "AdWindow") || strstr(cn, "TTADSDK"))) {
+            if (!w.hidden) {
+                w.hidden = YES;
+                g_adwin_hidden++;
+                if (g_adwin_hidden <= 5) TTLog(@"[ad] hid window %s", cn);
+            }
+            continue;
+        }
+        if (w.windowLevel > 500) {
+            if (!w.hidden) { w.hidden = YES; TTLog(@"[ad] hid high-level window %s lvl=%.0f", cn, w.windowLevel); }
+            continue;
+        }
+        sweepIcon(w, 0);
+    }
 }
 
 #pragma mark - nobility (贵族)
