@@ -16,6 +16,30 @@
 #import <dispatch/dispatch.h>
 #include <string.h>
 
+static NSString *g_logPath;
+
+static void TTLog(NSString *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    if (!g_logPath) {
+        g_logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ttmod.log"];
+    }
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:g_logPath];
+    if (!fh) {
+        [[NSFileManager defaultManager] createFileAtPath:g_logPath contents:nil attributes:nil];
+        fh = [NSFileHandle fileHandleForWritingAtPath:g_logPath];
+    }
+    if (fh) {
+        [fh seekToEndOfFile];
+        [fh writeData:[[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
+        [fh closeFile];
+    }
+    NSLog(@"[TTMod] %@", line);
+}
+
 static const unsigned int kFakeVipLevel = 9;
 static const long long kFakeSpLevel = 1;
 
@@ -72,7 +96,7 @@ static void h_present(id self, SEL _cmd, id vc, BOOL animated, id completion)
     const char *cn = object_getClassName(vc);
     if (cn && (strstr(cn, "Splash") || strstr(cn, "Interstitial") ||
                strstr(cn, "RewardVideo") || strstr(cn, "AdViewController"))) {
-        NSLog(@"[TTMod] blocked present: %s", cn);
+        TTLog(@"[ad] blocked present: %s", cn);
         return;
     }
     orig_present(self, _cmd, vc, animated, completion);
@@ -88,7 +112,7 @@ static void h_addSubview(id self, SEL _cmd, id view)
             CGRect f = [view frame];
             CGSize s = [UIScreen mainScreen].bounds.size;
             if (f.size.width >= s.width * 0.9 && f.size.height >= s.height * 0.9) {
-                NSLog(@"[TTMod] blocked ad view: %s", cn);
+                TTLog(@"[ad] blocked window addSubview: %s", cn);
                 return;
             }
         }
@@ -102,6 +126,7 @@ static unsigned int (*orig_ugc_vip)(id, SEL);
 static unsigned int h_ugc_vip(id self, SEL _cmd)
 {
     unsigned int v = orig_ugc_vip ? orig_ugc_vip(self, _cmd) : 0;
+    if (!v) TTLog(@"[vip] %s.vipLevel -> %u", object_getClassName(self), kFakeVipLevel);
     return v ? v : kFakeVipLevel;
 }
 
@@ -109,6 +134,7 @@ static unsigned int (*orig_grow_vip)(id, SEL);
 static unsigned int h_grow_vip(id self, SEL _cmd)
 {
     unsigned int v = orig_grow_vip ? orig_grow_vip(self, _cmd) : 0;
+    if (!v) TTLog(@"[vip] %s.vipLevel -> %u", object_getClassName(self), kFakeVipLevel);
     return v ? v : kFakeVipLevel;
 }
 
@@ -117,6 +143,7 @@ static id (*orig_ugc_sp)(id, SEL);
 static id h_ugc_sp(id self, SEL _cmd)
 {
     id v = orig_ugc_sp ? orig_ugc_sp(self, _cmd) : nil;
+    if (!v) TTLog(@"[vip] TTUGCUserInfo.superPlayerLevel nil -> fake");
     return v ? v : SPLevel();
 }
 
@@ -135,7 +162,11 @@ static id h_get_info(id self, SEL _cmd)
 }
 
 // 隐藏 "开通TT超级玩家" 充值横幅
-static BOOL h_show_account(id self, SEL _cmd, id account) { return NO; }
+static BOOL h_show_account(id self, SEL _cmd, id account)
+{
+    TTLog(@"[vip] isShowSuperPlayerAccount: called -> NO");
+    return NO;
+}
 
 #pragma mark - installer
 
@@ -195,7 +226,7 @@ static void install_pass(void)
         IMP old = method_setImplementation(m, sp->imp);
         if (sp->orig) *sp->orig = old;
         sp->done = 1;
-        NSLog(@"[TTMod] hooked %s -%s", sp->cls, sp->sel);
+        TTLog(@"[hook] %s -%s", sp->cls, sp->sel);
     }
 }
 
@@ -203,7 +234,7 @@ static void tick(void)
 {
     install_pass();
     if (remaining() == 0) {
-        NSLog(@"[TTMod] all %d hooks installed", NSPECS);
+        TTLog(@"[hook] all %d installed", NSPECS);
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
@@ -212,7 +243,7 @@ static void tick(void)
 
 __attribute__((constructor)) static void ttmod_init(void)
 {
-    NSLog(@"[TTMod] loaded");
+    TTLog(@"=== loaded ===");
     install_pass();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{ tick(); });
