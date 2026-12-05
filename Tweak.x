@@ -1,101 +1,220 @@
 // TTMod — TT语音 去广告 + 会员伪装
 // Target: com.yiyou.tt (TT语音 6.90.0), iOS 15+
 //
-// 广告链路: 应用层 TTADComponent -> 美数(MS) -> ABU 聚合 -> CSJ/GDT/KS
-// 会员模型: TTUGCUserInfo / TTMyGrowInfo / TTSuperPlayer(+Level/Information)
+// 静态依据（TT 6.90.0 ObjC 元数据）:
+//   广告: TTADComponent(应用层) -> MS 美数 -> ABU 聚合 -> CSJ/GDT/KS
+//   会员: TTUGCUserInfo._superPlayerLevel (TTSuperPlayerLevel)
+//         TTSuperPlayerManager -isShowSuperPlayerAccount:  (开通横幅)
+//         TTSuperPlayer -getLevel/-getVipStatus/-getInformation
+//
+// 注入早于 App 类注册: 先立即挂一遍，再每 300ms 补挂缺的，全部装上就停。
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dispatch/dispatch.h>
+#include <string.h>
 
-// vipLevel 只在服务端返回 0 时才改写，避免掩盖真实等级
 static const unsigned int kFakeVipLevel = 9;
+static const long long kFakeSpLevel = 1;
 
-#pragma mark - Ads
+#pragma mark - helpers
 
-%group Ads
+static id SPLevel(void)
+{
+    static id cached = nil;
+    if (cached) return cached;
+    Class C = objc_getClass("TTSuperPlayerLevel");
+    if (!C) return nil;
+    id o = ((id (*)(id, SEL))objc_msgSend)((id)C, sel_registerName("alloc"));
+    o = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("init"));
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setSpLevel:"), kFakeSpLevel);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsSvip:"), YES);
+    ((void (*)(id, SEL, int))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 1);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsYearMember:"), NO);
+    cached = o;
+    return o;
+}
 
-// 开屏（应用层入口，Swift 类在运行时为这个名字）
-%hook _TtC13TTADComponent17TTADSplashManager
-- (void)showSplashAdMsgWithCliPosId:(id)posId showBlock:(id)show closeBlock:(id)close {}
-%end
+static id SPInformation(void)
+{
+    static id cached = nil;
+    if (cached) return cached;
+    Class C = objc_getClass("TTSuperPlayerInformation");
+    if (!C) return nil;
+    id o = ((id (*)(id, SEL))objc_msgSend)((id)C, sel_registerName("alloc"));
+    o = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("init"));
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setLevel:"), (unsigned long long)kFakeSpLevel);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsSvip:"), YES);
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 1);
+    id arr = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSArray"), sel_registerName("array"));
+    ((void (*)(id, SEL, id))objc_msgSend)(o, sel_registerName("setPrivileges:"), arr);
+    cached = o;
+    return o;
+}
 
-// 插屏
-%hook _TtC13TTADComponent23TTInterstitialAdManager
-- (void)showInterstitialAdMsgWithCfg:(id)cfg showBlock:(id)show closeBlock:(id)close {}
-%end
+#pragma mark - ad hooks
 
-// 现代广告数据分发：不把 adData 派发给 UI
-%hook TTModernAdDataVisitorManager
-- (void)dispatchToVistiorsWithAdData:(id)data {}
-%end
+static void h_splash_show(id self, SEL _cmd, id posId, id show, id close) { }
+static void h_inter_show(id self, SEL _cmd, id cfg, id show, id close) { }
+static void h_advisitor(id self, SEL _cmd, id data) { }
 
-// ABU 聚合层：三网通杀的 show 入口
-%hook ABUSplashAd
-- (BOOL)showInWindow:(id)window { return NO; }
-- (BOOL)showInWindowWithBlock:(id)block { return NO; }
-%end
+static BOOL h_no(id self, SEL _cmd) { return NO; }
+static BOOL h_yes(id self, SEL _cmd) { return YES; }
+static void h_void(id self, SEL _cmd) { }
+static void h_void1(id self, SEL _cmd, id a) { }
+static BOOL h_no1(id self, SEL _cmd, id a) { return NO; }
 
-%hook ABUInterstitialAd
-- (BOOL)showAdFromRootViewController:(id)vc { return NO; }
-%end
+// 通用兜底: 拦截广告类 view controller 的 present
+static void (*orig_present)(id, SEL, id, BOOL, id);
+static void h_present(id self, SEL _cmd, id vc, BOOL animated, id completion)
+{
+    const char *cn = object_getClassName(vc);
+    if (cn && (strstr(cn, "Splash") || strstr(cn, "Interstitial") ||
+               strstr(cn, "RewardVideo") || strstr(cn, "AdViewController"))) {
+        NSLog(@"[TTMod] blocked present: %s", cn);
+        return;
+    }
+    orig_present(self, _cmd, vc, animated, completion);
+}
 
-%hook ABURewardedVideoAd
-- (BOOL)showAdFromRootViewController:(id)vc { return NO; }
-%end
+// 通用兜底: 拦截全屏广告 view 插入
+static void (*orig_addSubview)(id, SEL, id);
+static void h_addSubview(id self, SEL _cmd, id view)
+{
+    if ([self isKindOfClass:[UIWindow class]]) {
+        const char *cn = object_getClassName(view);
+        if (cn && (strstr(cn, "Splash") || strstr(cn, "AdView") || strstr(cn, "BannerAd"))) {
+            CGRect f = [view frame];
+            CGSize s = [UIScreen mainScreen].bounds.size;
+            if (f.size.width >= s.width * 0.9 && f.size.height >= s.height * 0.9) {
+                NSLog(@"[TTMod] blocked ad view: %s", cn);
+                return;
+            }
+        }
+    }
+    orig_addSubview(self, _cmd, view);
+}
 
-// 美数自有平台广告
-%hook MSBaseSplashAd
-- (void)showPlatformAd {}
-- (void)showPlatformAdWithBottomView:(id)bottom {}
-%end
+#pragma mark - vip hooks
 
-%end
-
-#pragma mark - VIP
-
-%group VIP
-
-%hook TTUGCUserInfo
-- (unsigned int)vipLevel {
-    unsigned int v = %orig;
+static unsigned int (*orig_ugc_vip)(id, SEL);
+static unsigned int h_ugc_vip(id self, SEL _cmd)
+{
+    unsigned int v = orig_ugc_vip ? orig_ugc_vip(self, _cmd) : 0;
     return v ? v : kFakeVipLevel;
 }
-%end
 
-%hook TTMyGrowInfo
-- (unsigned int)vipLevel {
-    unsigned int v = %orig;
+static unsigned int (*orig_grow_vip)(id, SEL);
+static unsigned int h_grow_vip(id self, SEL _cmd)
+{
+    unsigned int v = orig_grow_vip ? orig_grow_vip(self, _cmd) : 0;
     return v ? v : kFakeVipLevel;
 }
-%end
 
-%hook TTSuperPlayerManager
-- (BOOL)isMySuperPlayerActive { return YES; }
-%end
+// 大会员图标: 非会员时 _superPlayerLevel 为 nil
+static id (*orig_ugc_sp)(id, SEL);
+static id h_ugc_sp(id self, SEL _cmd)
+{
+    id v = orig_ugc_sp ? orig_ugc_sp(self, _cmd) : nil;
+    return v ? v : SPLevel();
+}
 
-%hook TTSuperPlayer
-- (BOOL)isSuperPlayerActive { return YES; }
-- (BOOL)isYearMembership { return YES; }
-%end
+static unsigned long long (*orig_get_level)(id, SEL);
+static unsigned long long h_get_level(id self, SEL _cmd)
+{
+    unsigned long long v = orig_get_level ? orig_get_level(self, _cmd) : 0;
+    return v ? v : (unsigned long long)kFakeSpLevel;
+}
 
-%hook TTSuperPlayerLevel
-- (BOOL)isSvip { return YES; }
-%end
+static id (*orig_get_info)(id, SEL);
+static id h_get_info(id self, SEL _cmd)
+{
+    id v = orig_get_info ? orig_get_info(self, _cmd) : nil;
+    return v ? v : SPInformation();
+}
 
-%hook TTSuperPlayerInformation
-- (BOOL)isSvip { return YES; }
-%end
+// 隐藏 "开通TT超级玩家" 充值横幅
+static BOOL h_show_account(id self, SEL _cmd, id account) { return NO; }
 
-%end
+#pragma mark - installer
 
-#pragma mark - Init
+typedef struct {
+    const char *cls;
+    const char *sel;
+    IMP imp;
+    IMP *orig;
+    int done;
+} HookSpec;
 
-// 注入发生在 App 类注册之前，延迟到主线程再 hook，并做一次补挂
-%ctor {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        %init(Ads);
-        %init(VIP);
-        NSLog(@"[TTMod] hooks installed (ads=9, vip=7)");
-    });
+static HookSpec g_specs[] = {
+    // ads
+    {"_TtC13TTADComponent17TTADSplashManager", "showSplashAdMsgWithCliPosId:showBlock:closeBlock:", (IMP)h_splash_show, NULL, 0},
+    {"_TtC13TTADComponent23TTInterstitialAdManager", "showInterstitialAdMsgWithCfg:showBlock:closeBlock:", (IMP)h_inter_show, NULL, 0},
+    {"TTModernAdDataVisitorManager", "dispatchToVistiorsWithAdData:", (IMP)h_advisitor, NULL, 0},
+    {"ABUSplashAd", "showInWindow:", (IMP)h_no1, NULL, 0},
+    {"ABUSplashAd", "showInWindowWithBlock:", (IMP)h_no1, NULL, 0},
+    {"ABUInterstitialAd", "showAdFromRootViewController:", (IMP)h_no1, NULL, 0},
+    {"ABURewardedVideoAd", "showAdFromRootViewController:", (IMP)h_no1, NULL, 0},
+    {"MSBaseSplashAd", "showPlatformAd", (IMP)h_void, NULL, 0},
+    {"MSBaseSplashAd", "showPlatformAdWithBottomView:", (IMP)h_void1, NULL, 0},
+    {"UIViewController", "presentViewController:animated:completion:", (IMP)h_present, (IMP *)&orig_present, 0},
+    {"UIView", "addSubview:", (IMP)h_addSubview, (IMP *)&orig_addSubview, 0},
+    // vip
+    {"TTUGCUserInfo", "vipLevel", (IMP)h_ugc_vip, (IMP *)&orig_ugc_vip, 0},
+    {"TTMyGrowInfo", "vipLevel", (IMP)h_grow_vip, (IMP *)&orig_grow_vip, 0},
+    {"TTUGCUserInfo", "superPlayerLevel", (IMP)h_ugc_sp, (IMP *)&orig_ugc_sp, 0},
+    {"TTSuperPlayerManager", "isMySuperPlayerActive", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayerManager", "isShowSuperPlayerAccount:", (IMP)h_show_account, NULL, 0},
+    {"TTSuperPlayer", "isSuperPlayerActive", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayer", "isYearMembership", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayer", "getLevel", (IMP)h_get_level, (IMP *)&orig_get_level, 0},
+    {"TTSuperPlayer", "getInformation", (IMP)h_get_info, (IMP *)&orig_get_info, 0},
+    {"TTSuperPlayerLevel", "isSvip", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayerInformation", "isSvip", (IMP)h_yes, NULL, 0},
+};
+
+#define NSPECS ((int)(sizeof(g_specs) / sizeof(g_specs[0])))
+
+static int remaining(void)
+{
+    int n = 0;
+    for (int i = 0; i < NSPECS; i++) if (!g_specs[i].done) n++;
+    return n;
+}
+
+static void install_pass(void)
+{
+    for (int i = 0; i < NSPECS; i++) {
+        HookSpec *sp = &g_specs[i];
+        if (sp->done) continue;
+        Class c = objc_getClass(sp->cls);
+        if (!c) continue;
+        Method m = class_getInstanceMethod(c, sel_registerName(sp->sel));
+        if (!m) continue;
+        IMP old = method_setImplementation(m, sp->imp);
+        if (sp->orig) *sp->orig = old;
+        sp->done = 1;
+        NSLog(@"[TTMod] hooked %s -%s", sp->cls, sp->sel);
+    }
+}
+
+static void tick(void)
+{
+    install_pass();
+    if (remaining() == 0) {
+        NSLog(@"[TTMod] all %d hooks installed", NSPECS);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
+                   dispatch_get_main_queue(), ^{ tick(); });
+}
+
+__attribute__((constructor)) static void ttmod_init(void)
+{
+    NSLog(@"[TTMod] loaded");
+    install_pass();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
+                   dispatch_get_main_queue(), ^{ tick(); });
 }
