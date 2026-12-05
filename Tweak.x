@@ -390,16 +390,28 @@ static void enableNoblePrivileges(void)
 
 #pragma mark - SuperPlayer entry banner
 
+static void collectLabels(UIView *v, int d, NSMutableArray *out)
+{
+    if (!v || d > 6) return;
+    const char *cn = object_getClassName(v);
+    if (cn && strstr(cn, "Label")) [out addObject:v];
+    for (UIView *sv in v.subviews) collectLabels(sv, d + 1, out);
+}
+
 static void hideEntryCell(id cell)
 {
     @try {
         UIView *v = (UIView *)cell;
-        if (!v.hidden) {
-            v.hidden = YES;
-            TTLog(@"[vip] hid SuperPlayerEntryCell");
-        }
+        if (v.hidden) v.hidden = NO;
+        NSMutableArray *labels = [NSMutableArray array];
+        collectLabels(v, 0, labels);
+        if (labels.count > 0) ((UILabel *)labels[0]).text = @"TT超级玩家";
+        if (labels.count > 1) ((UILabel *)labels[1]).text = @"年费SVIP · 满级 · 已开通";
+        if (labels.count > 2) ((UILabel *)labels[2]).text = @"";
+        static int logged = 0;
+        if (logged < 3) { logged++; TTLog(@"[vip] entry restyled, %lu labels", (unsigned long)labels.count); }
     } @catch (NSException *e) {
-        TTLog(@"[vip] hide entry exception: %s", e.reason.UTF8String);
+        TTLog(@"[vip] restyle entry exception: %s", e.reason.UTF8String);
     }
 }
 
