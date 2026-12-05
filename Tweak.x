@@ -436,6 +436,27 @@ static void h_entry_layout(id self, SEL _cmd)
 static void (*orig_setImage)(id, SEL, id);
 static __thread int s_setimg_depth = 0;
 
+static void (*orig_sp_layout)(id, SEL);
+static void h_sp_layout(id self, SEL _cmd)
+{
+    orig_sp_layout(self, _cmd);
+    @try {
+        if (self && strcmp(object_getClassName(self), "YYAnimatedImageView") == 0) {
+            CGRect b = ((UIView *)self).bounds;
+            if (fabs(b.size.width - 28) <= 2 && fabs(b.size.height - 28) <= 2) {
+                UIImage *want = SPIcon();
+                id cur = [self valueForKey:@"image"];
+                if (want && cur != want) {
+                    [(UIImageView *)self setImage:want];
+                    g_icon_injected++;
+                    if (g_icon_injected <= 6 || g_icon_injected % 50 == 0)
+                        TTLog(@"[vip] icon -> instant @layout (%d)", g_icon_injected);
+                }
+            }
+        }
+    } @catch (NSException *e) { }
+}
+
 static void h_setImage(id self, SEL _cmd, id img)
 {
     if (s_setimg_depth > 1) { orig_setImage(self, _cmd, img); return; }
@@ -495,6 +516,7 @@ static HookSpec g_specs[] = {
     {"UIView", "addSubview:", (IMP)h_addSubview, (IMP *)&orig_addSubview, 0},
     {"UIView", "didMoveToWindow", (IMP)h_didMove, (IMP *)&orig_didMove, 0},
     {"YYAnimatedImageView", "setImage:", (IMP)h_setImage, (IMP *)&orig_setImage, 0},
+    {"YYAnimatedImageView", "layoutSubviews", (IMP)h_sp_layout, (IMP *)&orig_sp_layout, 0},
     {"_TtC13UserComponent20SuperPlayerEntryCell", "setSuperPlayerWithPlayer:", (IMP)h_entry_setplayer, (IMP *)&orig_entry_setplayer, 0},
     {"_TtC13UserComponent20SuperPlayerEntryCell", "notifySuperPlayerStatusChanged:", (IMP)h_entry_status, (IMP *)&orig_entry_status, 0},
     {"_TtC13UserComponent20SuperPlayerEntryCell", "notifySuperPlayerConfigChanged", (IMP)h_entry_cfg, (IMP *)&orig_entry_cfg, 0},
