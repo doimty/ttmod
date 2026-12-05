@@ -1,12 +1,13 @@
-// TTMod — TT语音 去广告 + 会员图标
+// TTMod — TT语音 去广告 + 会员伪装
 // Target: com.yiyou.tt (TT语音 6.90.0), iOS 15+
 //
-// 设计要点:
-//   1) 不伪装 isSuperPlayer/isSvip/superPlayerLevel —— 伪装会让 UI 走"会员分支"，
-//      去取服务器下发的彩色图标，伪造对象没有图标数据，结果整块空白。
-//   2) 保留 App 原本的灰色占位图，再把它替换成彩色图标 ic_profile_superplayer_lv1。
-//   3) 开通横幅由 isShowSuperPlayerAccount: 控制，直接返回 NO。
-//   4) 广告按应用层 -> 美数 -> ABU -> 各 SDK 层层阻断，另加 present/窗口级兜底。
+// 静态依据（TT 6.90.0 ObjC 元数据）:
+//   广告: TTADComponent(应用层) -> MS 美数 -> ABU 聚合 -> CSJ/GDT/KS
+//   会员: TTUGCUserInfo._superPlayerLevel (TTSuperPlayerLevel)
+//         TTSuperPlayerManager -isShowSuperPlayerAccount:  (开通横幅)
+//         TTSuperPlayer -getLevel/-getVipStatus/-getInformation
+//
+// 注入早于 App 类注册: 先立即挂一遍，再每 300ms 补挂缺的，全部装上就停。
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
@@ -16,8 +17,6 @@
 #include <string.h>
 #include <math.h>
 
-#pragma mark - log
-
 static NSString *g_logPath;
 
 static void TTLog(NSString *fmt, ...)
@@ -25,10 +24,10 @@ static void TTLog(NSString *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
-    va_end(ap);
     NSDateFormatter *df = [[NSDateFormatter alloc] init];
     [df setDateFormat:@"HH:mm:ss.SSS"];
     line = [NSString stringWithFormat:@"%@ %@", [df stringFromDate:[NSDate date]], line];
+    va_end(ap);
     if (!g_logPath) {
         g_logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ttmod.log"];
     }
@@ -46,22 +45,65 @@ static void TTLog(NSString *fmt, ...)
 }
 
 static const unsigned int kFakeVipLevel = 9;
+static const long long kFakeSpLevel = 1;
+
+#pragma mark - helpers
+
+static id SPLevel(void)
+{
+    static id cached = nil;
+    if (cached) return cached;
+    Class C = objc_getClass("TTSuperPlayerLevel");
+    if (!C) return nil;
+    id o = ((id (*)(id, SEL))objc_msgSend)((id)C, sel_registerName("alloc"));
+    o = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("init"));
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setSpLevel:"), kFakeSpLevel);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsSvip:"), YES);
+    ((void (*)(id, SEL, int))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 1);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsYearMember:"), NO);
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setSpValue:"), 100);
+    cached = o;
+    return o;
+}
+
+static id SPInformation(void)
+{
+    static id cached = nil;
+    if (cached) return cached;
+    Class C = objc_getClass("TTSuperPlayerInformation");
+    if (!C) return nil;
+    id o = ((id (*)(id, SEL))objc_msgSend)((id)C, sel_registerName("alloc"));
+    o = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("init"));
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setLevel:"), (unsigned long long)kFakeSpLevel);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsSvip:"), YES);
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 1);
+    id arr = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSArray"), sel_registerName("array"));
+    ((void (*)(id, SEL, id))objc_msgSend)(o, sel_registerName("setPrivileges:"), arr);
+    long long now = (long long)[[NSDate date] timeIntervalSince1970];
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setBeginTimestamp:"), now - 86400);
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setEndTimestamp:"), now + 365 * 86400);
+    cached = o;
+    return o;
+}
 
 #pragma mark - ad hooks
 
 static void h_splash_show(id self, SEL _cmd, id posId, id show, id close) { }
 static void h_inter_show(id self, SEL _cmd, id cfg, id show, id close) { }
 static void h_advisitor(id self, SEL _cmd, id data) { }
-static void h_void(id self, SEL _cmd) { }
-static BOOL h_no1(id self, SEL _cmd, id a) { return NO; }
-static BOOL h_yes(id self, SEL _cmd) { return YES; }
 
+static BOOL h_yes(id self, SEL _cmd) { return YES; }
+static void h_void(id self, SEL _cmd) { }
+static void h_void1(id self, SEL _cmd, id a) { }
+static BOOL h_no1(id self, SEL _cmd, id a) { return NO; }
+
+// 通用兜底: 拦截广告类 view controller 的 present
 static void (*orig_present)(id, SEL, id, BOOL, id);
 static void h_present(id self, SEL _cmd, id vc, BOOL animated, id completion)
 {
     const char *cn = object_getClassName(vc);
-    static int n = 0;
-    if (cn && n < 120) { n++; TTLog(@"[present] %s", cn); }
+    static int s_present_logged = 0;
+    if (cn && s_present_logged < 120) { s_present_logged++; TTLog(@"[present] %s", cn); }
     if (cn && (strstr(cn, "Splash") || strstr(cn, "Interstitial") ||
                strstr(cn, "RewardVideo") || strstr(cn, "AdViewController"))) {
         TTLog(@"[ad] blocked present: %s", cn);
@@ -70,6 +112,7 @@ static void h_present(id self, SEL _cmd, id vc, BOOL animated, id completion)
     orig_present(self, _cmd, vc, animated, completion);
 }
 
+// 通用兜底: 拦截全屏广告 view 插入
 static void (*orig_addSubview)(id, SEL, id);
 static void h_addSubview(id self, SEL _cmd, id view)
 {
@@ -78,16 +121,81 @@ static void h_addSubview(id self, SEL _cmd, id view)
         CGRect f = [view frame];
         CGSize s = [UIScreen mainScreen].bounds.size;
         BOOL full = (f.size.width >= s.width * 0.9 && f.size.height >= s.height * 0.9);
-        static int n = 0;
-        if (full && cn && n < 120) { n++; TTLog(@"[winsub] %s", cn); }
-        if (full && cn && (strstr(cn, "Splash") || strstr(cn, "AdView") ||
-                           strstr(cn, "BannerAd") || strstr(cn, "AdContainer") ||
-                           strstr(cn, "Interstitial"))) {
+        static int s_sub_logged = 0;
+        if (full && cn && s_sub_logged < 120) { s_sub_logged++; TTLog(@"[winsub] %s", cn); }
+        if (full && cn && (strstr(cn, "Splash") || strstr(cn, "AdView") || strstr(cn, "BannerAd") ||
+                           strstr(cn, "AdContainer") || strstr(cn, "Interstitial"))) {
             TTLog(@"[ad] blocked window addSubview: %s", cn);
             return;
         }
     }
     orig_addSubview(self, _cmd, view);
+}
+
+#pragma mark - vip hooks
+
+static unsigned int (*orig_ugc_vip)(id, SEL);
+static unsigned int h_ugc_vip(id self, SEL _cmd)
+{
+    unsigned int v = orig_ugc_vip ? orig_ugc_vip(self, _cmd) : 0;
+    if (!v) TTLog(@"[vip] %s.vipLevel -> %u", object_getClassName(self), kFakeVipLevel);
+    return v ? v : kFakeVipLevel;
+}
+
+static unsigned int (*orig_grow_vip)(id, SEL);
+static unsigned int h_grow_vip(id self, SEL _cmd)
+{
+    unsigned int v = orig_grow_vip ? orig_grow_vip(self, _cmd) : 0;
+    if (!v) TTLog(@"[vip] %s.vipLevel -> %u", object_getClassName(self), kFakeVipLevel);
+    return v ? v : kFakeVipLevel;
+}
+
+// 大会员图标: 非会员时 _superPlayerLevel 为 nil
+static id (*orig_ugc_sp)(id, SEL);
+static id h_ugc_sp(id self, SEL _cmd)
+{
+    id v = orig_ugc_sp ? orig_ugc_sp(self, _cmd) : nil;
+    if (!v) TTLog(@"[vip] TTUGCUserInfo.superPlayerLevel nil -> fake");
+    return v ? v : SPLevel();
+}
+
+static unsigned long long (*orig_get_level)(id, SEL);
+static unsigned long long h_get_level(id self, SEL _cmd)
+{
+    unsigned long long v = orig_get_level ? orig_get_level(self, _cmd) : 0;
+    if (!v) TTLog(@"[vip] TTSuperPlayer.getLevel 0 -> %lld", kFakeSpLevel);
+    return v ? v : (unsigned long long)kFakeSpLevel;
+}
+
+static id (*orig_get_sp_level)(id, SEL);
+static id h_get_sp_level(id self, SEL _cmd)
+{
+    id v = orig_get_sp_level ? orig_get_sp_level(self, _cmd) : nil;
+    if (!v) TTLog(@"[vip] TTSuperPlayer.getSuperPlayerLevel nil -> fake");
+    return v ? v : SPLevel();
+}
+
+static unsigned long long (*orig_vip_status)(id, SEL);
+static unsigned long long h_vip_status(id self, SEL _cmd)
+{
+    unsigned long long v = orig_vip_status ? orig_vip_status(self, _cmd) : 0;
+    if (!v) TTLog(@"[vip] TTSuperPlayer.getVipStatus 0 -> 1");
+    return v ? v : 1;
+}
+
+static id (*orig_get_info)(id, SEL);
+static id h_get_info(id self, SEL _cmd)
+{
+    id v = orig_get_info ? orig_get_info(self, _cmd) : nil;
+    if (!v) TTLog(@"[vip] TTSuperPlayer.getInformation nil -> fake");
+    return v ? v : SPInformation();
+}
+
+// 隐藏 "开通TT超级玩家" 充值横幅
+static BOOL h_show_account(id self, SEL _cmd, id account)
+{
+    TTLog(@"[vip] isShowSuperPlayerAccount: called -> NO");
+    return NO;
 }
 
 static void (*orig_makeKey)(id, SEL);
@@ -97,31 +205,15 @@ static void h_makeKey(id self, SEL _cmd)
     id rvc = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("rootViewController"));
     const char *rn = rvc ? object_getClassName(rvc) : "";
     TTLog(@"[win] makeKeyAndVisible %s root=%s", cn, rn ? rn : "(null)");
-    if ((cn && (strstr(cn, "Splash") || strstr(cn, "AdWindow"))) ||
-        (rn && (strstr(rn, "Splash") || strstr(rn, "AdViewController")))) {
+    if ((cn && (strstr(cn, "Splash") || strstr(cn, "AdWindow") || strstr(cn, "AdViewController"))) ||
+        (rn && (strstr(rn, "Splash") || strstr(rn, "AdViewController") || strstr(rn, "Interstitial")))) {
         TTLog(@"[ad] blocked ad window: %s", cn);
         return;
     }
     orig_makeKey(self, _cmd);
 }
 
-#pragma mark - vip hooks
-
-// 只隐藏"开通TT超级玩家"充值横幅，不改会员状态
-static BOOL h_show_account(id self, SEL _cmd, id account)
-{
-    TTLog(@"[vip] isShowSuperPlayerAccount: -> NO");
-    return NO;
-}
-
-static unsigned int (*orig_ugc_vip)(id, SEL);
-static unsigned int h_ugc_vip(id self, SEL _cmd)
-{
-    unsigned int v = orig_ugc_vip ? orig_ugc_vip(self, _cmd) : 0;
-    return v ? v : kFakeVipLevel;
-}
-
-#pragma mark - profile icon
+#pragma mark - profile icon fixup
 
 static UIImage *SPIcon(void)
 {
@@ -133,11 +225,11 @@ static UIImage *SPIcon(void)
     return img;
 }
 
-static int g_icon_hits = 0;
+static int g_icon_injected = 0;
 
 static void sweepIcon(UIView *v, int depth)
 {
-    if (!v || depth > 12) return;
+    if (!v || depth > 10) return;
     const char *cn = object_getClassName(v);
     if (cn && strcmp(cn, "YYAnimatedImageView") == 0) {
         CGRect f = v.frame;
@@ -146,8 +238,8 @@ static void sweepIcon(UIView *v, int depth)
             id cur = [v valueForKey:@"image"];
             if (want && cur != want) {
                 [(UIImageView *)v setImage:want];
-                g_icon_hits++;
-                if (g_icon_hits <= 10) TTLog(@"[vip] profile icon -> colored (%d)", g_icon_hits);
+                g_icon_injected++;
+                if (g_icon_injected <= 12) TTLog(@"[vip] icon -> colored (%d)", g_icon_injected);
             }
         }
     }
@@ -171,6 +263,7 @@ typedef struct {
 } HookSpec;
 
 static HookSpec g_specs[] = {
+    // ads
     {"_TtC13TTADComponent17TTADSplashManager", "showSplashAdMsgWithCliPosId:showBlock:closeBlock:", (IMP)h_splash_show, NULL, 0},
     {"_TtC13TTADComponent23TTInterstitialAdManager", "showInterstitialAdMsgWithCfg:showBlock:closeBlock:", (IMP)h_inter_show, NULL, 0},
     {"TTModernAdDataVisitorManager", "dispatchToVistiorsWithAdData:", (IMP)h_advisitor, NULL, 0},
@@ -179,7 +272,7 @@ static HookSpec g_specs[] = {
     {"ABUInterstitialAd", "showAdFromRootViewController:", (IMP)h_no1, NULL, 0},
     {"ABURewardedVideoAd", "showAdFromRootViewController:", (IMP)h_no1, NULL, 0},
     {"MSBaseSplashAd", "showPlatformAd", (IMP)h_void, NULL, 0},
-    {"MSBaseSplashAd", "showPlatformAdWithBottomView:", (IMP)h_no1, NULL, 0},
+    {"MSBaseSplashAd", "showPlatformAdWithBottomView:", (IMP)h_void1, NULL, 0},
     {"CSJSplashAd", "showSplashViewInRootViewController:", (IMP)h_no1, NULL, 0},
     {"GMSplashAd", "showSplashViewInRootViewController:", (IMP)h_no1, NULL, 0},
     {"DM_SplashAd", "showSplashViewInRootViewController:", (IMP)h_no1, NULL, 0},
@@ -191,8 +284,22 @@ static HookSpec g_specs[] = {
     {"UIWindow", "makeKeyAndVisible", (IMP)h_makeKey, (IMP *)&orig_makeKey, 0},
     {"UIViewController", "presentViewController:animated:completion:", (IMP)h_present, (IMP *)&orig_present, 0},
     {"UIView", "addSubview:", (IMP)h_addSubview, (IMP *)&orig_addSubview, 0},
+    // vip
     {"TTUGCUserInfo", "vipLevel", (IMP)h_ugc_vip, (IMP *)&orig_ugc_vip, 0},
+    {"TTMyGrowInfo", "vipLevel", (IMP)h_grow_vip, (IMP *)&orig_grow_vip, 0},
+    {"TTUGCUserInfo", "superPlayerLevel", (IMP)h_ugc_sp, (IMP *)&orig_ugc_sp, 0},
+    {"TTSuperPlayerManager", "isMySuperPlayerActive", (IMP)h_yes, NULL, 0},
     {"TTSuperPlayerManager", "isShowSuperPlayerAccount:", (IMP)h_show_account, NULL, 0},
+    {"TTSuperPlayer", "isSuperPlayerActive", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayer", "isYearMembership", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayer", "getLevel", (IMP)h_get_level, (IMP *)&orig_get_level, 0},
+    {"TTSuperPlayer", "getInformation", (IMP)h_get_info, (IMP *)&orig_get_info, 0},
+    {"TTSuperPlayer", "getSuperPlayerLevel", (IMP)h_get_sp_level, (IMP *)&orig_get_sp_level, 0},
+    {"TTSuperPlayer", "getVipStatus", (IMP)h_vip_status, (IMP *)&orig_vip_status, 0},
+    {"TTSuperPlayer", "isSvip", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayerLevel", "isSuperPlayer", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayerLevel", "isSvip", (IMP)h_yes, NULL, 0},
+    {"TTSuperPlayerInformation", "isSvip", (IMP)h_yes, NULL, 0},
 };
 
 #define NSPECS ((int)(sizeof(g_specs) / sizeof(g_specs[0])))
@@ -234,12 +341,14 @@ static void tick(void)
 __attribute__((constructor)) static void ttmod_init(void)
 {
     TTLog(@"=== loaded ===");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        for (int i = 0; i < 40; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ sweepTick(); });
+        }
+    });
     install_pass();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{ tick(); });
-    // 头像区 SP 图标补色: 前 60 秒每 1.5 秒扫一次
-    for (int i = 0; i < 40; i++) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ sweepTick(); });
-    }
 }
