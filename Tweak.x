@@ -536,6 +536,8 @@ static id h_mePlayer(id self, SEL _cmd)
 static UITableView *g_entryTable = nil;
 static NSInteger g_entrySection = -1, g_entryRow = -1;
 
+static int g_reload_count = 0;
+
 static void rememberEntryCell(id cell)
 {
     @try {
@@ -548,6 +550,8 @@ static void rememberEntryCell(id cell)
         g_entryTable = tv; g_entrySection = ip.section; g_entryRow = ip.row;
         static int logged = 0;
         if (logged < 3) { logged++; TTLog(@"[vip] entry row at %ld-%ld, collapse scheduled", (long)ip.section, (long)ip.row); }
+        if (g_reload_count >= 2) return;
+        g_reload_count++;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             @try { [tv reloadData]; } @catch (NSException *e) { }
