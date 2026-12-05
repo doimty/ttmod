@@ -394,6 +394,12 @@ static HookSpec g_specs[] = {
     {"TTSuperPlayerLevel", "isSuperPlayer", (IMP)h_yes, NULL, 0},
     {"TTSuperPlayerLevel", "isSvip", (IMP)h_yes, NULL, 0},
     {"TTSuperPlayerInformation", "isSvip", (IMP)h_yes, NULL, 0},
+    {"TTNobilityInfo", "level", (IMP)h_noble_level, (IMP *)&orig_noble_level, 0},
+    {"TTNobilityInfo", "fLevel", (IMP)h_noble_flevel, (IMP *)&orig_noble_flevel, 0},
+    {"TTNobilityInfo", "isVisible", (IMP)h_noble_visible, (IMP *)&orig_noble_visible, 0},
+    {"TTUGCUserInfo", "nobilityInfo", (IMP)h_noble_ugc, (IMP *)&orig_noble_ugc, 0},
+    {"TTChannelMemberInfo", "nobilityInfo", (IMP)h_noble_member, (IMP *)&orig_noble_member, 0},
+    {"TTContact", "nobilityInfo", (IMP)h_noble_contact, (IMP *)&orig_noble_contact, 0},
 };
 
 #define NSPECS ((int)(sizeof(g_specs) / sizeof(g_specs[0])))
