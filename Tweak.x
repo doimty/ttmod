@@ -525,7 +525,7 @@ static id h_mePlayer(id self, SEL _cmd)
 static UITableView *g_entryTable = nil;
 static NSInteger g_entrySection = -1, g_entryRow = -1;
 
-static static void rememberEntryCell(id cell)
+static void rememberEntryCell(id cell)
 {
     @try {
         UIView *v = (UIView *)cell;
