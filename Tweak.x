@@ -298,18 +298,29 @@ static BOOL h_noble_visible(id self, SEL _cmd)
 }
 
 // TTNobilityInfo 挂在各个用户模型上: nil 时补一个
-#define NOBLE_ADDER(clsname) \
-static id (*orig_noble_of_##clsname)(id, SEL); \
-static id h_noble_of_##clsname(id self, SEL _cmd) \
-{ \
-    id v = orig_noble_of_##clsname ? orig_noble_of_##clsname(self, _cmd) : nil; \
-    if (!v) TTLog(@"[noble] %s.nobilityInfo nil -> fake", #clsname); \
-    return v ? v : NobleInfo(); \
+static id (*orig_noble_ugc)(id, SEL);
+static id h_noble_ugc(id self, SEL _cmd)
+{
+    id v = orig_noble_ugc ? orig_noble_ugc(self, _cmd) : nil;
+    if (!v) TTLog(@"[noble] TTUGCUserInfo.nobilityInfo nil -> fake");
+    return v ? v : NobleInfo();
 }
 
-NOBLE_ADDER(TTUGCUserInfo)
-NOBLE_ADDER(TTChannelMemberInfo)
-NOBLE_ADDER(TTContact)
+static id (*orig_noble_member)(id, SEL);
+static id h_noble_member(id self, SEL _cmd)
+{
+    id v = orig_noble_member ? orig_noble_member(self, _cmd) : nil;
+    if (!v) TTLog(@"[noble] TTChannelMemberInfo.nobilityInfo nil -> fake");
+    return v ? v : NobleInfo();
+}
+
+static id (*orig_noble_contact)(id, SEL);
+static id h_noble_contact(id self, SEL _cmd)
+{
+    id v = orig_noble_contact ? orig_noble_contact(self, _cmd) : nil;
+    if (!v) TTLog(@"[noble] TTContact.nobilityInfo nil -> fake");
+    return v ? v : NobleInfo();
+}
 
 // TTNobilityPrivilege: 全部特权布尔打开
 static BOOL h_noble_priv_true(id self, SEL _cmd)
