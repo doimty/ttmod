@@ -48,7 +48,7 @@ TT语音（`com.yiyou.tt`）6.90.0 的去广告 + 会员伪装 tweak。
 - 正式包只记关键事件：被拦的广告、安装汇总、异常
 - 调试包（不带 `FINALPACKAGE=1`）或 `tmp/` 下存在 `ttmod.debug` 文件时记详细日志
 - 未捕获的 ObjC 异常会把原因和调用栈写进去（`[crash]` 开头）
-- SIGSEGV / SIGBUS / SIGABRT / SIGFPE / SIGILL / SIGTRAP 由信号 handler 记录（`[crash] signal` 开头）：`si_addr`、pc / lr / sp（带镜像 + 偏移）、fp 回溯、崩溃前最近 50 行日志；之后交还给系统崩溃报告
+- SIGSEGV / SIGBUS / SIGABRT / SIGFPE / SIGILL / SIGTRAP 由信号 handler 记录（`[crash] signal` 开头）：`si_addr`、pc / lr / sp（带镜像 + 偏移，无符号名，镜像表在加载时登记，handler 内不调 dladdr）、fp 回溯、崩溃前最近 50 行日志；之后交还给系统崩溃报告
 
 ## 构建
 
