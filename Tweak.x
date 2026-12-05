@@ -389,6 +389,49 @@ static void enableNoblePrivileges(void)
     TTLog(@"[noble] privilege booleans forced true");
 }
 
+#pragma mark - SuperPlayer entry banner
+
+static void hideEntryCell(id cell)
+{
+    @try {
+        UIView *v = (UIView *)cell;
+        if (!v.hidden) {
+            v.hidden = YES;
+            TTLog(@"[vip] hid SuperPlayerEntryCell");
+        }
+    } @catch (NSException *e) {
+        TTLog(@"[vip] hide entry exception: %s", e.reason.UTF8String);
+    }
+}
+
+static void (*orig_entry_setplayer)(id, SEL, id);
+static void h_entry_setplayer(id self, SEL _cmd, id player)
+{
+    orig_entry_setplayer(self, _cmd, player);
+    hideEntryCell(self);
+}
+
+static void (*orig_entry_status)(id, SEL, id);
+static void h_entry_status(id self, SEL _cmd, id note)
+{
+    orig_entry_status(self, _cmd, note);
+    hideEntryCell(self);
+}
+
+static void (*orig_entry_cfg)(id, SEL);
+static void h_entry_cfg(id self, SEL _cmd)
+{
+    orig_entry_cfg(self, _cmd);
+    hideEntryCell(self);
+}
+
+static void (*orig_entry_layout)(id, SEL);
+static void h_entry_layout(id self, SEL _cmd)
+{
+    orig_entry_layout(self, _cmd);
+    hideEntryCell(self);
+}
+
 #pragma mark - setImage interception
 
 static void (*orig_setImage)(id, SEL, id);
@@ -453,6 +496,10 @@ static HookSpec g_specs[] = {
     {"UIView", "addSubview:", (IMP)h_addSubview, (IMP *)&orig_addSubview, 0},
     {"UIView", "didMoveToWindow", (IMP)h_didMove, (IMP *)&orig_didMove, 0},
     {"YYAnimatedImageView", "setImage:", (IMP)h_setImage, (IMP *)&orig_setImage, 0},
+    {"_TtC13UserComponent20SuperPlayerEntryCell", "setSuperPlayerWithPlayer:", (IMP)h_entry_setplayer, (IMP *)&orig_entry_setplayer, 0},
+    {"_TtC13UserComponent20SuperPlayerEntryCell", "notifySuperPlayerStatusChanged:", (IMP)h_entry_status, (IMP *)&orig_entry_status, 0},
+    {"_TtC13UserComponent20SuperPlayerEntryCell", "notifySuperPlayerConfigChanged", (IMP)h_entry_cfg, (IMP *)&orig_entry_cfg, 0},
+    {"_TtC13UserComponent20SuperPlayerEntryCell", "layoutSubviews", (IMP)h_entry_layout, (IMP *)&orig_entry_layout, 0},
     // vip
     {"TTUGCUserInfo", "vipLevel", (IMP)h_ugc_vip, (IMP *)&orig_ugc_vip, 0},
     {"TTMyGrowInfo", "vipLevel", (IMP)h_grow_vip, (IMP *)&orig_grow_vip, 0},
