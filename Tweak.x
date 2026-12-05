@@ -13,8 +13,6 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-#import <CoreImage/CoreImage.h>
-#import <CoreGraphics/CoreGraphics.h>
 #import <dispatch/dispatch.h>
 #include <string.h>
 #include <math.h>
@@ -217,70 +215,13 @@ static void h_makeKey(id self, SEL _cmd)
 
 #pragma mark - profile icon fixup
 
-static UIImage *GoldTint(UIImage *src)
-{
-    if (!src) return nil;
-    @try {
-        CIImage *ci = [[CIImage alloc] initWithImage:src];
-        if (!ci) return src;
-        CIFilter *hue = [CIFilter filterWithName:@"CIHueAdjust"];
-        [hue setValue:ci forKey:kCIInputImageKey];
-        [hue setValue:@(0.72) forKey:kCIInputAngleKey];   // 红 -> 金
-        CIFilter *sat = [CIFilter filterWithName:@"CIColorControls"];
-        [sat setValue:[hue outputImage] forKey:kCIInputImageKey];
-        [sat setValue:@(1.15) forKey:kCIInputSaturationKey];
-        [sat setValue:@(1.08) forKey:kCIInputBrightnessKey];
-        CIContext *ctx = [CIContext contextWithOptions:nil];
-        CGImageRef cg = [ctx createCGImage:[sat outputImage] fromRect:[ci extent]];
-        if (!cg) return src;
-        UIImage *r = [UIImage imageWithCGImage:cg scale:src.scale orientation:src.imageOrientation];
-        CGImageRelease(cg);
-        return r ?: src;
-    } @catch (NSException *e) {
-        TTLog(@"[vip] gold tint exception: %s", e.reason.UTF8String);
-        return src;
-    }
-}
-
-static UIImage *AddYearBadge(UIImage *src)
-{
-    if (!src) return nil;
-    @try {
-        CGSize sz = src.size;
-        UIGraphicsBeginImageContextWithOptions(sz, NO, src.scale);
-        [src drawInRect:CGRectMake(0, 0, sz.width, sz.height)];
-        CGFloat bw = sz.width * 0.54, bh = sz.height * 0.44;
-        CGRect box = CGRectMake(sz.width - bw, sz.height - bh, bw, bh);
-        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:box cornerRadius:bw * 0.26];
-        [[UIColor colorWithRed:0.70 green:0.14 blue:0.10 alpha:1.0] setFill];
-        [path fill];
-        NSDictionary *attrs = @{
-            NSFontAttributeName: [UIFont boldSystemFontOfSize:bh * 0.80],
-            NSForegroundColorAttributeName: [UIColor colorWithRed:1.0 green:0.87 blue:0.45 alpha:1.0]
-        };
-        CGSize ts = [@"年" sizeWithAttributes:attrs];
-        [@"年" drawAtPoint:CGPointMake(box.origin.x + (bw - ts.width) / 2.0,
-                                      box.origin.y + (bh - ts.height) / 2.0)
-            withAttributes:attrs];
-        UIImage *r = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
-        return r ?: src;
-    } @catch (NSException *e) {
-        TTLog(@"[vip] year badge exception: %s", e.reason.UTF8String);
-        return src;
-    }
-}
-
 static UIImage *SPIcon(void)
 {
     static UIImage *img = nil;
     if (img) return img;
-    UIImage *base = [UIImage imageNamed:@"ic_profile_superplayer_lv8"];
-    if (!base) base = [UIImage imageNamed:@"ic_profile_superplayer_lv1"];
-    if (!base) base = [UIImage imageNamed:@"ic_profile_superplayer_lv"];
-    if (!base) base = [UIImage imageNamed:@"uni_superplayer_yearmember_lv1"];
-    img = AddYearBadge(GoldTint(base));
-    TTLog(@"[vip] icon built: base=%@", base ? @"ok" : @"nil");
+    img = [UIImage imageNamed:@"ic_profile_superplayer_lv8"];
+    if (!img) img = [UIImage imageNamed:@"ic_profile_superplayer_lv1"];
+    if (!img) img = [UIImage imageNamed:@"ic_profile_superplayer_lv"];
     return img;
 }
 
