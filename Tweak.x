@@ -390,57 +390,35 @@ static void enableNoblePrivileges(void)
 
 #pragma mark - SuperPlayer entry banner
 
-static void collectLabels(UIView *v, int d, NSMutableArray *out)
+#pragma mark - mePlayer spoof
+
+static unsigned long long (*orig_status)(id, SEL);
+static unsigned long long h_status(id self, SEL _cmd)
 {
-    if (!v || d > 6) return;
-    const char *cn = object_getClassName(v);
-    if (cn && strstr(cn, "Label")) [out addObject:v];
-    for (UIView *sv in v.subviews) collectLabels(sv, d + 1, out);
+    unsigned long long v = orig_status ? orig_status(self, _cmd) : 0;
+    return v ? v : 3ULL;
 }
 
-static void hideEntryCell(id cell)
+static id (*orig_mePlayer)(id, SEL);
+static id h_mePlayer(id self, SEL _cmd)
 {
+    id p = orig_mePlayer ? orig_mePlayer(self, _cmd) : nil;
+    if (!p) return nil;
     @try {
-        UIView *v = (UIView *)cell;
-        if (v.hidden) v.hidden = NO;
-        NSMutableArray *labels = [NSMutableArray array];
-        collectLabels(v, 0, labels);
-        if (labels.count > 0) ((UILabel *)labels[0]).text = @"TT超级玩家";
-        if (labels.count > 1) ((UILabel *)labels[1]).text = @"年费SVIP · 满级 · 已开通";
-        if (labels.count > 2) ((UILabel *)labels[2]).text = @"";
-        static int logged = 0;
-        if (logged < 3) { logged++; TTLog(@"[vip] entry restyled, %lu labels", (unsigned long)labels.count); }
+        unsigned long long st = ((unsigned long long (*)(id, SEL))objc_msgSend)(p, sel_registerName("status"));
+        if (!st) {
+            ((void (*)(id, SEL, unsigned long long))objc_msgSend)(p, sel_registerName("setStatus:"), 3ULL);
+            TTLog(@"[vip] mePlayer.status 0 -> 3");
+        }
+        id info = ((id (*)(id, SEL))objc_msgSend)(p, sel_registerName("information"));
+        if (!info || info == [NSNull null]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(p, sel_registerName("setInformation:"), SPInformation());
+            TTLog(@"[vip] mePlayer.information nil -> fake lv8 year svip");
+        }
     } @catch (NSException *e) {
-        TTLog(@"[vip] restyle entry exception: %s", e.reason.UTF8String);
+        TTLog(@"[vip] mePlayer spoof exception: %s", e.reason.UTF8String);
     }
-}
-
-static void (*orig_entry_setplayer)(id, SEL, id);
-static void h_entry_setplayer(id self, SEL _cmd, id player)
-{
-    orig_entry_setplayer(self, _cmd, player);
-    hideEntryCell(self);
-}
-
-static void (*orig_entry_status)(id, SEL, id);
-static void h_entry_status(id self, SEL _cmd, id note)
-{
-    orig_entry_status(self, _cmd, note);
-    hideEntryCell(self);
-}
-
-static void (*orig_entry_cfg)(id, SEL);
-static void h_entry_cfg(id self, SEL _cmd)
-{
-    orig_entry_cfg(self, _cmd);
-    hideEntryCell(self);
-}
-
-static void (*orig_entry_layout)(id, SEL);
-static void h_entry_layout(id self, SEL _cmd)
-{
-    orig_entry_layout(self, _cmd);
-    hideEntryCell(self);
+    return p;
 }
 
 #pragma mark - setImage interception
@@ -528,11 +506,9 @@ static HookSpec g_specs[] = {
     {"UIView", "addSubview:", (IMP)h_addSubview, (IMP *)&orig_addSubview, 0},
     {"UIView", "didMoveToWindow", (IMP)h_didMove, (IMP *)&orig_didMove, 0},
     {"YYAnimatedImageView", "setImage:", (IMP)h_setImage, (IMP *)&orig_setImage, 0},
+    {"TTSuperPlayerManager", "mePlayer", (IMP)h_mePlayer, (IMP *)&orig_mePlayer, 0},
+    {"TTSuperPlayer", "status", (IMP)h_status, (IMP *)&orig_status, 0},
     {"YYAnimatedImageView", "layoutSubviews", (IMP)h_sp_layout, (IMP *)&orig_sp_layout, 0},
-    {"_TtC13UserComponent20SuperPlayerEntryCell", "setSuperPlayerWithPlayer:", (IMP)h_entry_setplayer, (IMP *)&orig_entry_setplayer, 0},
-    {"_TtC13UserComponent20SuperPlayerEntryCell", "notifySuperPlayerStatusChanged:", (IMP)h_entry_status, (IMP *)&orig_entry_status, 0},
-    {"_TtC13UserComponent20SuperPlayerEntryCell", "notifySuperPlayerConfigChanged", (IMP)h_entry_cfg, (IMP *)&orig_entry_cfg, 0},
-    {"_TtC13UserComponent20SuperPlayerEntryCell", "layoutSubviews", (IMP)h_entry_layout, (IMP *)&orig_entry_layout, 0},
     // vip
     {"TTUGCUserInfo", "vipLevel", (IMP)h_ugc_vip, (IMP *)&orig_ugc_vip, 0},
     {"TTMyGrowInfo", "vipLevel", (IMP)h_grow_vip, (IMP *)&orig_grow_vip, 0},
