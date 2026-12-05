@@ -434,6 +434,7 @@ static void enableNoblePrivileges(void)
 #pragma mark - SuperPlayer entry banner
 
 #pragma mark - fake player
+static void rememberEntryCell(id cell);
 
 static id FakePlayer(void)
 {
@@ -521,10 +522,10 @@ static id h_mePlayer(id self, SEL _cmd)
 
 #pragma mark - collapse entry row
 
-static __weak UITableView *g_entryTable = nil;
+static UITableView *g_entryTable = nil;
 static NSInteger g_entrySection = -1, g_entryRow = -1;
 
-static void rememberEntryCell(id cell)
+static static void rememberEntryCell(id cell)
 {
     @try {
         UIView *v = (UIView *)cell;
