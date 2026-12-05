@@ -104,13 +104,18 @@ static void report(BOOL force)
     for (size_t i = 0; i < g_count; i++) {
         TTHook *h = g_hooks[i];
         if (h->done) continue;
-        BOOL satisfied = NO, anyBad = h->bad;
+        // satisfied 只认 done; 「前面已有同目标条目」只用于去重打印, 不算满足
+        BOOL satisfied = NO, printed = NO, allBad = YES;
         for (size_t j = 0; j < g_count; j++) {
-            if (!sameTarget(g_hooks[j], h)) continue;
-            if (g_hooks[j]->done) satisfied = YES;
-            if (j < i) { satisfied = YES; break; } // 同一目标只报一次
+            TTHook *o = g_hooks[j];
+            if (!sameTarget(o, h)) continue;
+            if (o->done) satisfied = YES;
+            if (!o->bad) allBad = NO;
+            if (j < i) printed = YES; // 同一目标只报一次 (由第一条报)
         }
-        if (!satisfied) TTLog(@"[hook] %s %s -%s", anyBad ? "type-mismatch" : "missing", h->cls, h->sel);
+        if (satisfied || printed) continue;
+        // 所有变体都类型不符才报 type-mismatch, 否则是真的没找到
+        TTLog(@"[hook] %s %s -%s", allBad ? "type-mismatch" : "missing", h->cls, h->sel);
     }
 }
 

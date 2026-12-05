@@ -17,7 +17,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = TTMod
 TTMod_FILES = $(wildcard Sources/*.m)
-TTMod_FRAMEWORKS = UIKit Foundation
+TTMod_FRAMEWORKS = UIKit Foundation QuartzCore
 TTMod_CFLAGS = -fobjc-arc -Wall -Wno-deprecated-declarations -Wno-unused-function -DTTMOD_VERSION=\"$(TTMOD_VER)\"
 ifneq ($(FINALPACKAGE),1)
 TTMod_CFLAGS += -DTTMOD_VERBOSE=1

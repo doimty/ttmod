@@ -14,14 +14,27 @@ static NSString *const kIconNames[] = {
 
 static char kIsProfileIconKey;
 
+// 失败不永久放弃: 冷启动早期 Assets.car 可能还没就绪, 按 0.2s / 0.4s 退避再试, 最多 3 次。
+// 只在主线程调用 (wantsIcon 已保证)。重试由之后的 setImage / layoutSubviews 触发, 不另开定时器。
+static const int kIconMaxTries = 3;
+
 static UIImage *spIcon(void)
 {
     static UIImage *img;
-    static BOOL tried;
-    if (!tried) {
-        tried = YES;
-        for (size_t i = 0; i < TT_COUNT(kIconNames) && !img; i++) img = [UIImage imageNamed:kIconNames[i]];
-        if (!img) TTLog(@"[vip] superplayer icon asset not found");
+    static int tries;
+    static CFTimeInterval nextTry;
+    if (img || tries >= kIconMaxTries) return img;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now < nextTry) return nil;
+    tries++;
+    for (size_t i = 0; i < TT_COUNT(kIconNames) && !img; i++) img = [UIImage imageNamed:kIconNames[i]];
+    if (img) {
+        if (tries > 1) TTLog(@"[vip] superplayer icon asset loaded on try %d", tries);
+    } else if (tries >= kIconMaxTries) {
+        TTLog(@"[vip] superplayer icon asset not found after %d tries", tries);
+    } else {
+        nextTry = now + 0.2 * (1 << (tries - 1));
+        TTLogV(@"[vip] superplayer icon asset not ready, retry %d", tries);
     }
     return img;
 }
@@ -54,22 +67,33 @@ static BOOL wantsIcon(UIView *v, BOOL refresh)
     return isProfileIcon(v, refresh);
 }
 
+// 递归保护: 如果 YYAnimatedImageView 内部是 [self setImage:] 而不是 [super setImage:],
+// 或者 fixIcon 里的 v.image = w 又触发了 layout -> fixIcon, 重入时只走原实现, 不再做替换逻辑。
+static __thread int g_iconDepth;
+
 static void (*orig_setImage)(id, SEL, id);
 static void h_setImage(id self, SEL _cmd, id img)
 {
+    if (g_iconDepth > 0) { orig_setImage(self, _cmd, img); return; }
+    g_iconDepth++;
     @try {
         if (wantsIcon(self, NO)) { UIImage *w = spIcon(); if (w) img = w; }
     } @catch (NSException *e) { }
     orig_setImage(self, _cmd, img);
+    g_iconDepth--;
 }
 
 static void fixIcon(UIImageView *v, BOOL refresh)
 {
+    if (g_iconDepth > 0) return;
+    g_iconDepth++;
     @try {
-        if (!wantsIcon(v, refresh)) return;
-        UIImage *w = spIcon();
-        if (w && v.image != w) v.image = w;
+        if (wantsIcon(v, refresh)) {
+            UIImage *w = spIcon();
+            if (w && v.image != w) v.image = w;
+        }
     } @catch (NSException *e) { }
+    g_iconDepth--;
 }
 
 static void (*orig_layout)(id, SEL);
@@ -105,11 +129,21 @@ static BOOL isEntryIP(UITableView *tv, NSIndexPath *ip)
     return tv && ip && tv == g_entryTable && ip.section == g_entrySection && ip.row == g_entryRow;
 }
 
-static void noteCell(UITableView *tv, NSIndexPath *ip, UITableViewCell *cell)
+static BOOL heightHookReady(IMP heightImp);
+
+static void noteCell(UITableView *tv, NSIndexPath *ip, UITableViewCell *cell, IMP heightImp)
 {
     if (!tv || !ip) return;
     if (!isEntryCell(cell)) {
         if (isEntryIP(tv, ip)) { g_entrySection = g_entryRow = -1; } // 数据变了, 这行已不是入口
+        return;
+    }
+    // hidden 必须和 height=0 配套: height hook 没装上 (类名改版等) 时只 hidden 会留下一块不可见的空行,
+    // 这时宁可让入口照常显示, 也不要「空白一大片」。
+    if (!heightHookReady(heightImp)) {
+        cell.hidden = NO;
+        static BOOL warned;
+        if (!warned) { warned = YES; TTLog(@"[vip] height hook not installed, entry row left visible"); }
         return;
     }
     cell.hidden = YES;
@@ -137,7 +171,7 @@ typedef id (*CellFn)(id, SEL, UITableView *, NSIndexPath *);
     }                                                                                    \
     static id h_cell_##tag(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {        \
         id c = orig_cell_##tag(self, _cmd, tv, ip);                                      \
-        @try { noteCell(tv, ip, c); } @catch (NSException *e) { }                        \
+        @try { noteCell(tv, ip, c, (IMP)h_height_##tag); } @catch (NSException *e) { }                        \
         return c;                                                                        \
     }
 
@@ -155,5 +189,12 @@ static TTHook g_hooks[] = {
     TT_HOOK("PersonalCenterViewController", "tableView:heightForRowAtIndexPath:", "d", h_height_pc, &orig_height_pc),
     TT_HOOK("PersonalCenterViewController", "tableView:cellForRowAtIndexPath:", "@", h_cell_pc, &orig_cell_pc),
 };
+
+static BOOL heightHookReady(IMP heightImp)
+{
+    for (size_t i = 0; i < TT_COUNT(g_hooks); i++)
+        if (g_hooks[i].imp == heightImp) return g_hooks[i].done;
+    return NO;
+}
 
 void TTProfileUIRegister(void) { TTRegisterHooks(g_hooks, TT_COUNT(g_hooks)); }
