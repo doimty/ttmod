@@ -38,6 +38,8 @@ void TTHookStart(void);
 
 BOOL TTResponds(id obj, const char *sel);
 // 只调用 0 参数或只含整数/BOOL 参数的 block, 其余签名跳过 (不冒险传 nil 给 Swift 闭包)
+// 限制: 最多 2 个参数, 一律传 (long)0。arm64 上整数/指针参数走 x1/x2, BOOL/char 只看低位, 不会出错;
+//       不支持 struct (CGRect 等) 和浮点参数 —— 签名检查会跳过它们, 不要绕过这层检查直接调用。
 void TTCallBlockSafely(id block, const char *tag);
 // 每个 owner 各自一份伪造对象, 不再全局共享可变单例
 id TTFakeFor(id owner, const void *key, id (^make)(void));

@@ -57,6 +57,7 @@ static BOOL isIntLike(const char *t)
     return *t && strchr("cCsSiIlLqQB", *t) != NULL;
 }
 
+// 仅支持整数/指针/BOOL 参数 (最多 2 个, 统一传 (long)0), 不支持 struct / 浮点参数, 见 TTMod.h
 void TTCallBlockSafely(id block, const char *tag)
 {
     if (!block) return;
