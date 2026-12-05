@@ -13,6 +13,8 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <CoreImage/CoreImage.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <dispatch/dispatch.h>
 #include <string.h>
 #include <math.h>
@@ -578,8 +580,12 @@ __attribute__((constructor)) static void ttmod_init(void)
                    dispatch_get_main_queue(), ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{ logWindows(); });
+        for (int i = 0; i < 240; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((1.0 + i * 0.25) * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ sweepTick(); });
+        }
         for (int i = 0; i < 120; i++) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((6.0 + i * 3.0) * NSEC_PER_SEC)),
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((62.0 + i * 3.0) * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ sweepTick(); });
         }
     });

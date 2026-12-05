@@ -6,6 +6,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = TTMod
 TTMod_FILES = Tweak.x
+TTMod_FRAMEWORKS = UIKit Foundation CoreGraphics CoreImage
 TTMod_CFLAGS = -fno-objc-arc -Wno-deprecated-declarations
 
 include $(THEOS_MAKE_PATH)/tweak.mk
