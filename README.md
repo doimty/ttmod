@@ -42,4 +42,9 @@ make package FINALPACKAGE=1 ARCHS=arm64
 
 ## 时序
 
-注入早于 App 的 ObjC 类注册，tweak 在 `%ctor` 里延迟 3 秒到主线程执行 `%init`。
+注入早于 App 的 ObjC 类注册：constructor 里先挂一遍，之后每 300ms 在主线程补挂缺的类，全部装上或连续 12 次无进展就停。
+继承来的方法会先 `class_addMethod` 到子类再挂，不会改到父类。
+
+## 日志
+
+`tmp/ttmod.log`（App 沙盒）。未捕获的 ObjC 异常会把原因和调用栈写进去（`[crash]` 开头）。
