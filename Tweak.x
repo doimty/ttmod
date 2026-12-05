@@ -273,7 +273,6 @@ static void h_didMove(id self, SEL _cmd)
     onIconAppear(self);
 }
 
-static int g_adwin_hidden = 0;
 
 static void sweepTick(void)
 {
