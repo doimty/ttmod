@@ -390,6 +390,61 @@ static void enableNoblePrivileges(void)
 
 #pragma mark - SuperPlayer entry banner
 
+#pragma mark - fake player
+
+static id FakePlayer(void)
+{
+    static id p = nil;
+    if (p) return p;
+    Class C = objc_getClass("TTSuperPlayer");
+    if (!C) return nil;
+    @try {
+        p = ((id (*)(id, SEL))objc_msgSend)((id)C, sel_registerName("alloc"));
+        p = ((id (*)(id, SEL))objc_msgSend)(p, sel_registerName("init"));
+        ((void (*)(id, SEL, id))objc_msgSend)(p, sel_registerName("setAccount:"), @"spoof");
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(p, sel_registerName("setIsMe:"), YES);
+        ((void (*)(id, SEL, unsigned long long))objc_msgSend)(p, sel_registerName("setStatus:"), 3ULL);
+        ((void (*)(id, SEL, id))objc_msgSend)(p, sel_registerName("setInformation:"), SPInformation());
+        ((void (*)(id, SEL, id))objc_msgSend)(p, sel_registerName("setSpecialConcernList:"), [NSArray array]);
+        TTLog(@"[vip] FakePlayer built (status=3, lv8 year svip)");
+    } @catch (NSException *e) {
+        TTLog(@"[vip] FakePlayer exception: %s", e.reason.UTF8String);
+        p = nil;
+    }
+    return p;
+}
+
+static __thread int s_setplayer_depth = 0;
+static void (*orig_entry_setplayer2)(id, SEL, id);
+static void h_entry_setplayer2(id self, SEL _cmd, id player)
+{
+    if (s_setplayer_depth > 0) { orig_entry_setplayer2(self, _cmd, player); return; }
+    s_setplayer_depth++;
+    id fake = FakePlayer();
+    orig_entry_setplayer2(self, _cmd, fake ?: player);
+    s_setplayer_depth--;
+    TTLog(@"[vip] entry cell got fake player");
+}
+
+static id (*orig_player_uid)(id, SEL, unsigned int);
+static id h_player_uid(id self, SEL _cmd, unsigned int uid)
+{
+    id v = orig_player_uid ? orig_player_uid(self, _cmd, uid) : nil;
+    if (v) {
+        unsigned long long st = ((unsigned long long (*)(id, SEL))objc_msgSend)(v, sel_registerName("status"));
+        if (st) return v;
+    }
+    return FakePlayer() ?: v;
+}
+
+static id (*orig_player_acct)(id, SEL, id);
+static id h_player_acct(id self, SEL _cmd, id acct)
+{
+    id v = orig_player_acct ? orig_player_acct(self, _cmd, acct) : nil;
+    if (v && ((unsigned long long (*)(id, SEL))objc_msgSend)(v, sel_registerName("status"))) return v;
+    return FakePlayer() ?: v;
+}
+
 #pragma mark - mePlayer spoof
 
 static unsigned long long (*orig_status)(id, SEL);
@@ -507,6 +562,9 @@ static HookSpec g_specs[] = {
     {"UIView", "didMoveToWindow", (IMP)h_didMove, (IMP *)&orig_didMove, 0},
     {"YYAnimatedImageView", "setImage:", (IMP)h_setImage, (IMP *)&orig_setImage, 0},
     {"TTSuperPlayerManager", "mePlayer", (IMP)h_mePlayer, (IMP *)&orig_mePlayer, 0},
+    {"TTSuperPlayerManager", "playerForUid:", (IMP)h_player_uid, (IMP *)&orig_player_uid, 0},
+    {"TTSuperPlayerManager", "playerForAccount:", (IMP)h_player_acct, (IMP *)&orig_player_acct, 0},
+    {"_TtC13UserComponent20SuperPlayerEntryCell", "setSuperPlayerWithPlayer:", (IMP)h_entry_setplayer2, (IMP *)&orig_entry_setplayer2, 0},
     {"TTSuperPlayer", "status", (IMP)h_status, (IMP *)&orig_status, 0},
     {"YYAnimatedImageView", "layoutSubviews", (IMP)h_sp_layout, (IMP *)&orig_sp_layout, 0},
     // vip
