@@ -215,6 +215,17 @@ static void h_makeKey(id self, SEL _cmd)
 
 #pragma mark - profile icon fixup
 
+static BOOL isProfileIcon(UIView *v)
+{
+    UIView *p = v;
+    for (int i = 0; i < 10 && p; i++) {
+        const char *cn = object_getClassName(p);
+        if (cn && strstr(cn, "PersonalDetail")) return YES;
+        p = p.superview;
+    }
+    return NO;
+}
+
 static UIImage *SPIcon(void)
 {
     static UIImage *img = nil;
@@ -231,7 +242,7 @@ static void sweepIcon(UIView *v, int depth)
 {
     if (!v || depth > 48) return;
     const char *cn = object_getClassName(v);
-    if (cn && strcmp(cn, "YYAnimatedImageView") == 0) {
+    if (cn && strcmp(cn, "YYAnimatedImageView") == 0 && isProfileIcon(v)) {
         // 必须用 bounds: 存在 transform 时 frame 与 bounds 不等
         CGRect b = v.bounds;
         if (fabs(b.size.width - 28) <= 2 && fabs(b.size.height - 28) <= 2 && v.window) {
@@ -250,7 +261,7 @@ static void sweepIcon(UIView *v, int depth)
 static void onIconAppear(UIView *v)
 {
     const char *cn = object_getClassName(v);
-    if (!cn || strcmp(cn, "YYAnimatedImageView") != 0) return;
+    if (!cn || strcmp(cn, "YYAnimatedImageView") != 0 || !isProfileIcon(v)) return;
     CGRect b = v.bounds;
     if (fabs(b.size.width - 28) > 2 || fabs(b.size.height - 28) > 2) return;
     UIImage *want = SPIcon();
@@ -563,7 +574,7 @@ static void h_sp_layout(id self, SEL _cmd)
 {
     orig_sp_layout(self, _cmd);
     @try {
-        if (self && strcmp(object_getClassName(self), "YYAnimatedImageView") == 0) {
+        if (self && strcmp(object_getClassName(self), "YYAnimatedImageView") == 0 && isProfileIcon((UIView *)self)) {
             CGRect b = ((UIView *)self).bounds;
             if (fabs(b.size.width - 28) <= 2 && fabs(b.size.height - 28) <= 2) {
                 UIImage *want = SPIcon();
@@ -585,7 +596,7 @@ static void h_setImage(id self, SEL _cmd, id img)
     s_setimg_depth++;
     @try {
         const char *cn = object_getClassName(self);
-        if (cn && strcmp(cn, "YYAnimatedImageView") == 0) {
+        if (cn && strcmp(cn, "YYAnimatedImageView") == 0 && isProfileIcon((UIView *)self)) {
             CGRect b = ((UIView *)self).bounds;
             if (fabs(b.size.width - 28) <= 2 && fabs(b.size.height - 28) <= 2) {
                 UIImage *want = SPIcon();
