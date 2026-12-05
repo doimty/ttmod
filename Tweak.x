@@ -23,6 +23,9 @@ static void TTLog(NSString *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    [df setDateFormat:@"HH:mm:ss.SSS"];
+    line = [NSString stringWithFormat:@"%@ %@", [df stringFromDate:[NSDate date]], line];
     va_end(ap);
     if (!g_logPath) {
         g_logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ttmod.log"];
@@ -94,6 +97,8 @@ static void (*orig_present)(id, SEL, id, BOOL, id);
 static void h_present(id self, SEL _cmd, id vc, BOOL animated, id completion)
 {
     const char *cn = object_getClassName(vc);
+    static int s_present_logged = 0;
+    if (cn && s_present_logged < 120) { s_present_logged++; TTLog(@"[present] %s", cn); }
     if (cn && (strstr(cn, "Splash") || strstr(cn, "Interstitial") ||
                strstr(cn, "RewardVideo") || strstr(cn, "AdViewController"))) {
         TTLog(@"[ad] blocked present: %s", cn);
@@ -108,13 +113,15 @@ static void h_addSubview(id self, SEL _cmd, id view)
 {
     if ([self isKindOfClass:[UIWindow class]]) {
         const char *cn = object_getClassName(view);
-        if (cn && (strstr(cn, "Splash") || strstr(cn, "AdView") || strstr(cn, "BannerAd"))) {
-            CGRect f = [view frame];
-            CGSize s = [UIScreen mainScreen].bounds.size;
-            if (f.size.width >= s.width * 0.9 && f.size.height >= s.height * 0.9) {
-                TTLog(@"[ad] blocked window addSubview: %s", cn);
-                return;
-            }
+        CGRect f = [view frame];
+        CGSize s = [UIScreen mainScreen].bounds.size;
+        BOOL full = (f.size.width >= s.width * 0.9 && f.size.height >= s.height * 0.9);
+        static int s_sub_logged = 0;
+        if (full && cn && s_sub_logged < 120) { s_sub_logged++; TTLog(@"[winsub] %s", cn); }
+        if (full && cn && (strstr(cn, "Splash") || strstr(cn, "AdView") || strstr(cn, "BannerAd") ||
+                           strstr(cn, "AdContainer") || strstr(cn, "Interstitial"))) {
+            TTLog(@"[ad] blocked window addSubview: %s", cn);
+            return;
         }
     }
     orig_addSubview(self, _cmd, view);
@@ -151,6 +158,7 @@ static unsigned long long (*orig_get_level)(id, SEL);
 static unsigned long long h_get_level(id self, SEL _cmd)
 {
     unsigned long long v = orig_get_level ? orig_get_level(self, _cmd) : 0;
+    if (!v) TTLog(@"[vip] TTSuperPlayer.getLevel 0 -> %lld", kFakeSpLevel);
     return v ? v : (unsigned long long)kFakeSpLevel;
 }
 
@@ -158,6 +166,7 @@ static id (*orig_get_info)(id, SEL);
 static id h_get_info(id self, SEL _cmd)
 {
     id v = orig_get_info ? orig_get_info(self, _cmd) : nil;
+    if (!v) TTLog(@"[vip] TTSuperPlayer.getInformation nil -> fake");
     return v ? v : SPInformation();
 }
 
@@ -166,6 +175,21 @@ static BOOL h_show_account(id self, SEL _cmd, id account)
 {
     TTLog(@"[vip] isShowSuperPlayerAccount: called -> NO");
     return NO;
+}
+
+static void (*orig_makeKey)(id, SEL);
+static void h_makeKey(id self, SEL _cmd)
+{
+    const char *cn = object_getClassName(self);
+    id rvc = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("rootViewController"));
+    const char *rn = rvc ? object_getClassName(rvc) : "";
+    TTLog(@"[win] makeKeyAndVisible %s root=%s", cn, rn ? rn : "(null)");
+    if ((cn && (strstr(cn, "Splash") || strstr(cn, "AdWindow") || strstr(cn, "AdViewController"))) ||
+        (rn && (strstr(rn, "Splash") || strstr(rn, "AdViewController") || strstr(rn, "Interstitial")))) {
+        TTLog(@"[ad] blocked ad window: %s", cn);
+        return;
+    }
+    orig_makeKey(self, _cmd);
 }
 
 #pragma mark - installer
@@ -189,6 +213,15 @@ static HookSpec g_specs[] = {
     {"ABURewardedVideoAd", "showAdFromRootViewController:", (IMP)h_no1, NULL, 0},
     {"MSBaseSplashAd", "showPlatformAd", (IMP)h_void, NULL, 0},
     {"MSBaseSplashAd", "showPlatformAdWithBottomView:", (IMP)h_void1, NULL, 0},
+    {"CSJSplashAd", "showSplashViewInRootViewController:", (IMP)h_no1, NULL, 0},
+    {"GMSplashAd", "showSplashViewInRootViewController:", (IMP)h_no1, NULL, 0},
+    {"DM_SplashAd", "showSplashViewInRootViewController:", (IMP)h_no1, NULL, 0},
+    {"AdScopeADNSplashAd", "showSplashViewInRootViewController:", (IMP)h_no1, NULL, 0},
+    {"XAdBaseSplashAd", "showAdInWindow:", (IMP)h_no1, NULL, 0},
+    {"BeiZiSplash", "BeiZi_showSplashAdWithWindow:", (IMP)h_no1, NULL, 0},
+    {"MSSplashAd", "showSplashAdInWindow:", (IMP)h_no1, NULL, 0},
+    {"BaiduMobAdSplash", "showInContainerView:", (IMP)h_no1, NULL, 0},
+    {"UIWindow", "makeKeyAndVisible", (IMP)h_makeKey, (IMP *)&orig_makeKey, 0},
     {"UIViewController", "presentViewController:animated:completion:", (IMP)h_present, (IMP *)&orig_present, 0},
     {"UIView", "addSubview:", (IMP)h_addSubview, (IMP *)&orig_addSubview, 0},
     // vip
