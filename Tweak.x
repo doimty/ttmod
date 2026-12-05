@@ -247,6 +247,28 @@ static void sweepIcon(UIView *v, int depth)
     for (UIView *sv in v.subviews) sweepIcon(sv, depth + 1);
 }
 
+static void onIconAppear(UIView *v)
+{
+    const char *cn = object_getClassName(v);
+    if (!cn || strcmp(cn, "YYAnimatedImageView") != 0) return;
+    CGRect b = v.bounds;
+    if (fabs(b.size.width - 28) > 2 || fabs(b.size.height - 28) > 2) return;
+    UIImage *want = SPIcon();
+    if (!want) return;
+    id cur = [v valueForKey:@"image"];
+    if (cur == want) return;
+    [(UIImageView *)v setImage:want];
+    g_icon_injected++;
+    if (g_icon_injected <= 20) TTLog(@"[vip] icon -> colored @didMoveToWindow (%d)", g_icon_injected);
+}
+
+static void (*orig_didMove)(id, SEL);
+static void h_didMove(id self, SEL _cmd)
+{
+    orig_didMove(self, _cmd);
+    onIconAppear(self);
+}
+
 static void sweepTick(void)
 {
     UIWindow *w = [UIApplication sharedApplication].keyWindow;
@@ -379,6 +401,7 @@ static HookSpec g_specs[] = {
     {"UIWindow", "makeKeyAndVisible", (IMP)h_makeKey, (IMP *)&orig_makeKey, 0},
     {"UIViewController", "presentViewController:animated:completion:", (IMP)h_present, (IMP *)&orig_present, 0},
     {"UIView", "addSubview:", (IMP)h_addSubview, (IMP *)&orig_addSubview, 0},
+    {"UIView", "didMoveToWindow", (IMP)h_didMove, (IMP *)&orig_didMove, 0},
     // vip
     {"TTUGCUserInfo", "vipLevel", (IMP)h_ugc_vip, (IMP *)&orig_ugc_vip, 0},
     {"TTMyGrowInfo", "vipLevel", (IMP)h_grow_vip, (IMP *)&orig_grow_vip, 0},
@@ -397,7 +420,6 @@ static HookSpec g_specs[] = {
     {"TTSuperPlayerInformation", "isSvip", (IMP)h_yes, NULL, 0},
     {"TTNobilityInfo", "level", (IMP)h_noble_level, (IMP *)&orig_noble_level, 0},
     {"TTNobilityInfo", "fLevel", (IMP)h_noble_flevel, (IMP *)&orig_noble_flevel, 0},
-    {"TTNobilityInfo", "isVisible", (IMP)h_noble_visible, (IMP *)&orig_noble_visible, 0},
     {"TTUGCUserInfo", "nobilityInfo", (IMP)h_noble_ugc, (IMP *)&orig_noble_ugc, 0},
     {"TTChannelMemberInfo", "nobilityInfo", (IMP)h_noble_member, (IMP *)&orig_noble_member, 0},
     {"TTContact", "nobilityInfo", (IMP)h_noble_contact, (IMP *)&orig_noble_contact, 0},
@@ -428,13 +450,24 @@ static void install_pass(void)
     }
 }
 
+static int g_last_hooked = -1;
+static int g_stall = 0;
+
+static void finish_install(void)
+{
+    enableNoblePrivileges();
+    TTLog(@"[hook] settled: %d/%d installed (%d unavailable)", NSPECS - remaining(), NSPECS, remaining());
+}
+
 static void tick(void)
 {
     install_pass();
-    if (remaining() == 0) {
-        enableNoblePrivileges();
-        TTLog(@"[hook] all %d installed", NSPECS);
-        return;
+    if (remaining() == 0) { finish_install(); return; }
+    if (g_last_hooked == NSPECS - remaining()) {
+        if (++g_stall >= 12) { finish_install(); return; }
+    } else {
+        g_last_hooked = NSPECS - remaining();
+        g_stall = 0;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)),
                    dispatch_get_main_queue(), ^{ tick(); });
@@ -445,8 +478,8 @@ __attribute__((constructor)) static void ttmod_init(void)
     TTLog(@"=== loaded ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        for (int i = 0; i < 40; i++) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)),
+        for (int i = 0; i < 200; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 3.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ sweepTick(); });
         }
     });
