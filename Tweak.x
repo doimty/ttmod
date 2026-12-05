@@ -60,7 +60,6 @@ static void h_splash_show(id self, SEL _cmd, id posId, id show, id close) { }
 static void h_inter_show(id self, SEL _cmd, id cfg, id show, id close) { }
 static void h_advisitor(id self, SEL _cmd, id data) { }
 
-static BOOL h_no(id self, SEL _cmd) { return NO; }
 static BOOL h_yes(id self, SEL _cmd) { return YES; }
 static void h_void(id self, SEL _cmd) { }
 static void h_void1(id self, SEL _cmd, id a) { }
