@@ -3,13 +3,20 @@ name: build
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: Randomblock1/theos-action@v1
 
@@ -17,7 +24,7 @@ jobs:
         run: |
           set -e
           make clean
-          make package FINALPACKAGE=1 ARCHS=arm64
+          make package FINALPACKAGE=1
           mkdir -p dist
           cp packages/*.deb dist/
           DYLIB=$(find .theos -name 'TTMod.dylib' | head -1)
@@ -28,3 +35,10 @@ jobs:
         with:
           name: ttmod
           path: dist/*
+
+      - name: Release (tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
