@@ -257,9 +257,13 @@ static void onIconAppear(UIView *v)
     if (!want) return;
     id cur = [v valueForKey:@"image"];
     if (cur == want) return;
-    [(UIImageView *)v setImage:want];
-    g_icon_injected++;
-    if (g_icon_injected <= 20) TTLog(@"[vip] icon -> colored @didMoveToWindow (%d)", g_icon_injected);
+    @try {
+        [(UIImageView *)v setImage:want];
+        g_icon_injected++;
+        if (g_icon_injected <= 20) TTLog(@"[vip] icon -> colored @didMoveToWindow (%d)", g_icon_injected);
+    } @catch (NSException *e) {
+        TTLog(@"[vip] setImage exception: %s", e.reason.UTF8String);
+    }
 }
 
 static void (*orig_didMove)(id, SEL);
@@ -273,111 +277,29 @@ static int g_adwin_hidden = 0;
 
 static void sweepTick(void)
 {
-    NSArray *ws = [UIApplication sharedApplication].windows;
-    for (UIWindow *w in ws) {
-        const char *cn = object_getClassName(w);
-        // TTADSDK.TTAdWindow (level 1000) 是开屏广告容器
-        if (cn && (strstr(cn, "AdWindow") || strstr(cn, "TTADSDK"))) {
-            if (!w.hidden) {
-                w.hidden = YES;
-                g_adwin_hidden++;
-                if (g_adwin_hidden <= 5) TTLog(@"[ad] hid window %s", cn);
-            }
-            continue;
-        }
-        if (w.windowLevel > 500) {
-            if (!w.hidden) { w.hidden = YES; TTLog(@"[ad] hid high-level window %s lvl=%.0f", cn, w.windowLevel); }
-            continue;
-        }
-        sweepIcon(w, 0);
+    @try {
+        UIApplication *app = [UIApplication sharedApplication];
+        if (app.applicationState != UIApplicationStateActive) return;
+        UIWindow *key = app.keyWindow;
+        if (!key) return;
+        sweepIcon(key, 0);
+    } @catch (NSException *e) {
+        TTLog(@"[sweep] exception: %s", e.reason.UTF8String);
     }
 }
 
-#pragma mark - nobility (贵族)
-
-static const int kNobleLevel = 9;
-
-static id NobleInfo(void)
+static void logWindows(void)
 {
-    static id cached = nil;
-    if (cached) return cached;
-    Class C = objc_getClass("TTNobilityInfo");
-    if (!C) return nil;
-    id o = ((id (*)(id, SEL))objc_msgSend)((id)C, sel_registerName("alloc"));
-    o = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("init"));
-    ((void (*)(id, SEL, int))objc_msgSend)(o, sel_registerName("setLevel:"), kNobleLevel);
-    ((void (*)(id, SEL, float))objc_msgSend)(o, sel_registerName("setFLevel:"), (float)kNobleLevel);
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setVisible:"), YES);
-    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setValue:"), 999999ULL);
-    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setKeepValue:"), 999999ULL);
-    cached = o;
-    TTLog(@"[noble] fake TTNobilityInfo level=%d", kNobleLevel);
-    return o;
-}
-
-static float (*orig_noble_flevel)(id, SEL);
-static float h_noble_flevel(id self, SEL _cmd)
-{
-    float v = orig_noble_flevel ? orig_noble_flevel(self, _cmd) : 0;
-    if (v < (float)kNobleLevel) TTLog(@"[noble] fLevel %.0f -> %d", v, kNobleLevel);
-    return v < (float)kNobleLevel ? (float)kNobleLevel : v;
-}
-
-static unsigned int (*orig_noble_level)(id, SEL);
-static unsigned int h_noble_level(id self, SEL _cmd)
-{
-    unsigned int v = orig_noble_level ? orig_noble_level(self, _cmd) : 0;
-    if (v < (unsigned)kNobleLevel) TTLog(@"[noble] level %u -> %d", v, kNobleLevel);
-    return v < (unsigned)kNobleLevel ? (unsigned)kNobleLevel : v;
-}
-
-// TTNobilityInfo 挂在各个用户模型上: nil 时补一个
-static id (*orig_noble_ugc)(id, SEL);
-static id h_noble_ugc(id self, SEL _cmd)
-{
-    id v = orig_noble_ugc ? orig_noble_ugc(self, _cmd) : nil;
-    if (!v) TTLog(@"[noble] TTUGCUserInfo.nobilityInfo nil -> fake");
-    return v ? v : NobleInfo();
-}
-
-static id (*orig_noble_member)(id, SEL);
-static id h_noble_member(id self, SEL _cmd)
-{
-    id v = orig_noble_member ? orig_noble_member(self, _cmd) : nil;
-    if (!v) TTLog(@"[noble] TTChannelMemberInfo.nobilityInfo nil -> fake");
-    return v ? v : NobleInfo();
-}
-
-static id (*orig_noble_contact)(id, SEL);
-static id h_noble_contact(id self, SEL _cmd)
-{
-    id v = orig_noble_contact ? orig_noble_contact(self, _cmd) : nil;
-    if (!v) TTLog(@"[noble] TTContact.nobilityInfo nil -> fake");
-    return v ? v : NobleInfo();
-}
-
-// TTNobilityPrivilege: 全部特权布尔打开
-static BOOL h_noble_priv_true(id self, SEL _cmd)
-{
-    return YES;
-}
-
-static void enableNoblePrivileges(void)
-{
-    Class C = objc_getClass("TTNobilityPrivilege");
-    if (!C) return;
-    const char *selNames[] = {
-        "isTrumpet", "isChatingMessageColor", "isExclusiveNameplate",
-        "isExclusiveMagicexpression", "isMicAperture", "isHightMicAperture",
-        "isMicNicknameColor", "isEnterPgcInvisible", "isVisible",
-        "isFriendRedName", "isExclusivePresent", "isOnlineInVisible",
-        "isNobilityFriendRedV2", "isGodKingMicNicknameColor"
-    };
-    for (unsigned i = 0; i < sizeof(selNames) / sizeof(selNames[0]); i++) {
-        Method m = class_getInstanceMethod(C, sel_registerName(selNames[i]));
-        if (m) method_setImplementation(m, (IMP)h_noble_priv_true);
+    @try {
+        NSArray *ws = [UIApplication sharedApplication].windows;
+        TTLog(@"[win] count=%lu", (unsigned long)ws.count);
+        for (UIWindow *w in ws) {
+            const char *cn = object_getClassName(w);
+            TTLog(@"[win] %s lvl=%.0f hidden=%d", cn, w.windowLevel, (int)w.hidden);
+        }
+    } @catch (NSException *e) {
+        TTLog(@"[win] exception: %s", e.reason.UTF8String);
     }
-    TTLog(@"[noble] privilege booleans forced true");
 }
 
 #pragma mark - installer
@@ -489,8 +411,10 @@ __attribute__((constructor)) static void ttmod_init(void)
     TTLog(@"=== loaded ===");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        for (int i = 0; i < 200; i++) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 3.0 * NSEC_PER_SEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ logWindows(); });
+        for (int i = 0; i < 120; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((6.0 + i * 3.0) * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ sweepTick(); });
         }
     });
