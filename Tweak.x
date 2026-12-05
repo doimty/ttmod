@@ -45,7 +45,7 @@ static void TTLog(NSString *fmt, ...)
 }
 
 static const unsigned int kFakeVipLevel = 9;
-static const long long kFakeSpLevel = 1;
+static const long long kFakeSpLevel = 8;
 
 #pragma mark - helpers
 
@@ -59,9 +59,9 @@ static id SPLevel(void)
     o = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("init"));
     ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setSpLevel:"), kFakeSpLevel);
     ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsSvip:"), YES);
-    ((void (*)(id, SEL, int))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 1);
-    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsYearMember:"), NO);
-    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setSpValue:"), 100);
+    ((void (*)(id, SEL, int))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 2);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsYearMember:"), YES);
+    ((void (*)(id, SEL, long long))objc_msgSend)(o, sel_registerName("setSpValue:"), 88888);
     cached = o;
     return o;
 }
@@ -76,7 +76,7 @@ static id SPInformation(void)
     o = ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName("init"));
     ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setLevel:"), (unsigned long long)kFakeSpLevel);
     ((void (*)(id, SEL, BOOL))objc_msgSend)(o, sel_registerName("setIsSvip:"), YES);
-    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 1);
+    ((void (*)(id, SEL, unsigned long long))objc_msgSend)(o, sel_registerName("setSuperPlayerType:"), 2);
     id arr = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSArray"), sel_registerName("array"));
     ((void (*)(id, SEL, id))objc_msgSend)(o, sel_registerName("setPrivileges:"), arr);
     long long now = (long long)[[NSDate date] timeIntervalSince1970];
@@ -219,7 +219,8 @@ static UIImage *SPIcon(void)
 {
     static UIImage *img = nil;
     if (img) return img;
-    img = [UIImage imageNamed:@"ic_profile_superplayer_lv1"];
+    img = [UIImage imageNamed:@"ic_profile_superplayer_lv8"];
+    if (!img) img = [UIImage imageNamed:@"ic_profile_superplayer_lv1"];
     if (!img) img = [UIImage imageNamed:@"ic_profile_superplayer_lv"];
     if (!img) img = [UIImage imageNamed:@"uni_superplayer_yearmember_lv1"];
     return img;
