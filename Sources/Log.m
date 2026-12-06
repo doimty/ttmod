@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 #include <os/lock.h>
 #include <mach/thread_status.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 
 static const off_t kLogMaxBytes = 512 * 1024; // 超过后轮转为 ttmod.log.1
 
@@ -30,15 +32,16 @@ static void openLogFd(void)
     if (fd < 0) return;
     struct stat st;
     g_logSize = fstat(fd, &st) == 0 ? st.st_size : 0;
-    int old = atomic_exchange(&g_logFd, fd);
-    if (old >= 0) close(old);
+    // 旧 fd 故意不关: 崩溃 handler 可能刚 load 到它还没 write, 关掉会 EBADF 丢整段崩溃日志。
+    // 每 512KB 才轮转一次, 进程生命周期内泄漏几个 fd 可以接受。
+    atomic_store(&g_logFd, fd);
 }
 
 static void rotateIfNeeded(void)
 {
     if (g_logSize <= kLogMaxBytes) return;
     rename(g_logPath.fileSystemRepresentation, g_logPathOld.fileSystemRepresentation); // 覆盖旧的 .1
-    openLogFd(); // 先换上新 fd 再关旧的, 崩溃 handler 任何时刻拿到的都是有效 fd
+    openLogFd(); // 换上新 fd, 旧 fd 保持打开 (见 openLogFd)
 }
 
 static void writeAll(int fd, const char *p, size_t n)
@@ -103,17 +106,62 @@ static void sigDec(int fd, long v)
     sigPuts(fd, buf + i);
 }
 
-// 地址 -> "镜像名 + 偏移 (符号)"
-// 注: dladdr 严格说不在 async-signal-safe 列表里, 但只读 dyld 已有数据, 是崩溃收集器的通行做法
+#pragma mark - 镜像表 (加载时登记, handler 里只读)
+//
+// 不在 handler 里调 dladdr / _dyld_*: 它们会走 dyld 的锁, 崩在持锁线程上时 handler 会死锁。
+// 改为在 _dyld_register_func_for_add_image 回调 (正常上下文) 里把 [起点, 起点+__TEXT 大小) 和名字记进静态数组,
+// handler 只做无锁线性查找。代价是没有符号名, 只有「镜像 + 偏移」, 足够离线符号化。
+
+#define TT_MAX_IMAGES 2048
+
+typedef struct { uintptr_t base, end; const char *name; } TTImage;
+static TTImage g_images[TT_MAX_IMAGES];
+static atomic_uint g_imageCount;
+
+static uintptr_t textSize(const struct mach_header *mh)
+{
+    if (mh->magic != MH_MAGIC_64) return 0;
+    const struct load_command *lc = (const struct load_command *)((const struct mach_header_64 *)mh + 1);
+    for (uint32_t i = 0; i < mh->ncmds; i++) {
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)lc;
+            if (strncmp(seg->segname, SEG_TEXT, sizeof seg->segname) == 0) return (uintptr_t)seg->vmsize;
+        }
+        lc = (const struct load_command *)((const char *)lc + lc->cmdsize);
+    }
+    return 0;
+}
+
+static void onImageAdded(const struct mach_header *mh, intptr_t slide)
+{
+    unsigned n = atomic_load(&g_imageCount);
+    if (n >= TT_MAX_IMAGES) return;
+    uintptr_t size = textSize(mh);
+    if (!size) return;
+    Dl_info info; // 这里是正常上下文, 可以用 dladdr
+    const char *path = (dladdr(mh, &info) && info.dli_fname) ? info.dli_fname : "?";
+    const char *slash = strrchr(path, '/');
+    // dli_fname 指向 dyld 内部常驻字符串, 镜像不卸载就一直有效; 为保险起见复制一份
+    g_images[n] = (TTImage){ (uintptr_t)mh, (uintptr_t)mh + size, strdup(slash ? slash + 1 : path) };
+    atomic_store(&g_imageCount, n + 1); // 先写条目再发布计数, handler 不会读到半条
+}
+
+static const TTImage *imageFor(uintptr_t addr)
+{
+    unsigned n = atomic_load(&g_imageCount);
+    for (unsigned i = 0; i < n; i++)
+        if (addr >= g_images[i].base && addr < g_images[i].end) return &g_images[i];
+    return NULL;
+}
+
+// 地址 -> "镜像名 + 偏移", 全程 async-signal-safe
 static void sigAddr(int fd, const char *label, uintptr_t addr)
 {
     sigPuts(fd, label); sigHex(fd, addr);
-    Dl_info info;
-    if (addr && dladdr((const void *)addr, &info) && info.dli_fname) {
-        const char *name = strrchr(info.dli_fname, '/');
-        sigPuts(fd, "  "); sigPuts(fd, name ? name + 1 : info.dli_fname);
-        sigPuts(fd, " + "); sigHex(fd, addr - (uintptr_t)info.dli_fbase);
-        if (info.dli_sname) { sigPuts(fd, " ("); sigPuts(fd, info.dli_sname); sigPuts(fd, ")"); }
+    const TTImage *img = addr ? imageFor(addr) : NULL;
+    if (img) {
+        sigPuts(fd, "  "); sigPuts(fd, img->name ? img->name : "?");
+        sigPuts(fd, " + "); sigHex(fd, addr - img->base);
     }
     sigPuts(fd, "\n");
 }
@@ -134,10 +182,18 @@ static const char *sigName(int sig)
     }
 }
 
+// 交还给之前的 handler。原来是 SIG_DFL 时显式 signal(sig, SIG_DFL), 不依赖保存的结构体;
+// 原来是 SIG_IGN 时也改回默认: 对同步故障忽略会让指令无限重新执行。
 static void restorePrev(int sig)
 {
-    for (size_t i = 0; i < TT_COUNT(kSignals); i++)
-        if (kSignals[i] == sig) { sigaction(sig, &g_prevSig[i], NULL); return; }
+    for (size_t i = 0; i < TT_COUNT(kSignals); i++) {
+        if (kSignals[i] != sig) continue;
+        const struct sigaction *p = &g_prevSig[i];
+        BOOL plain = !(p->sa_flags & SA_SIGINFO);
+        if (plain && (p->sa_handler == SIG_DFL || p->sa_handler == SIG_IGN)) signal(sig, SIG_DFL);
+        else sigaction(sig, p, NULL);
+        return;
+    }
     signal(sig, SIG_DFL);
 }
 
@@ -188,7 +244,7 @@ static void onSignal(int sig, siginfo_t *si, void *ctx)
             const char *l = g_ring[i % TT_RING_LINES];
             sigPuts(fd, "  | "); writeAll(fd, l, strnlen(l, TT_RING_WIDTH)); sigPuts(fd, "\n");
         }
-        fsync(fd);
+        // 不 fsync: 它不是 async-signal-safe, 可能长时间阻塞; write 进内核后进程退出也不会丢
     }
     // 交还给之前的 handler (系统崩溃报告 / 其他收集器)
     restorePrev(sig);
@@ -221,7 +277,7 @@ static void onUncaught(NSException *e)
     // 直接写常开 fd, 不经日志队列: 异常可能就抛在日志队列上, dispatch_sync 会死锁
     NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
     int fd = atomic_load(&g_logFd);
-    if (fd >= 0 && d) { writeAll(fd, d.bytes, d.length); fsync(fd); }
+    if (fd >= 0 && d) writeAll(fd, d.bytes, d.length); // 同样不 fsync, 紧接着会 abort
     if (g_prevHandler) g_prevHandler(e);
 }
 
@@ -244,6 +300,7 @@ void TTLogSetup(void)
         dispatch_sync(g_logQueue, ^{ openLogFd(); }); // 信号 handler 装上前 fd 必须已就绪
         g_prevHandler = NSGetUncaughtExceptionHandler();
         NSSetUncaughtExceptionHandler(&onUncaught);
+        _dyld_register_func_for_add_image(onImageAdded); // 立即为已加载镜像各回调一次
         installSignalHandlers();
     });
 }
